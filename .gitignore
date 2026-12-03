@@ -1,0 +1,12 @@
+/xkt-data/mysql.*.php
+/xkt-data/backups/
+*.sqlite*
+*.db
+*.db-*
+*.lock
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.log

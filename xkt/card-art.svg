@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 224" fill="none">
+  <defs>
+    <linearGradient id="cardGrad" x1="106" y1="59" x2="277" y2="167" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3a75cc"/>
+      <stop offset="100%" stop-color="#22529a"/>
+    </linearGradient>
+    <linearGradient id="chipGrad" x1="124" y1="104" x2="153" y2="126" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#eef5ff"/>
+      <stop offset="100%" stop-color="#cfe0fa"/>
+    </linearGradient>
+  </defs>
+  <path d="M91 191a103 103 0 0 1 81-155h69a90 90 0 0 1 72 143 73 73 0 0 1-54 27H134c-19 0-34-2-43-15Z" fill="#e6effb"/>
+  <circle cx="321" cy="48" r="12" fill="#edf4fc"/>
+  <circle cx="84" cy="156" r="5" fill="#9bc0ee"/>
+  <g stroke="#7aa8e4" stroke-width="2" stroke-linecap="round">
+    <path d="M80 80v14m-7-7h14m234 34v11m-5.5-5.5h11"/>
+    <path d="M109 37v8m-4-4h8" opacity=".6"/>
+  </g>
+  <g transform="rotate(9 208 109)">
+    <rect x="126" y="58" width="171" height="108" rx="13" fill="#fff" stroke="#d1e0f4" stroke-width="2"/>
+    <path d="M148 138h124m-123 8h52" stroke="#dce7f7" stroke-width="3" stroke-linecap="round"/>
+  </g>
+  <g transform="rotate(-9 196 114)">
+    <rect x="106" y="59" width="171" height="108" rx="13" fill="#1b3f78" opacity=".15" transform="translate(0 7)"/>
+    <rect x="106" y="59" width="171" height="108" rx="13" fill="url(#cardGrad)"/>
+    <path d="M191 166h74a12 12 0 0 0 12-12v-49c-35 1-67 25-86 61Z" fill="#1c498d" opacity=".65"/>
+    <path d="M212 165c14-21 41-39 63-41m-50 42c15-16 33-25 50-28" stroke="#9ec4f6" opacity=".65" stroke-width="1.5"/>
+    <g stroke="#edf4ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="123" y="74" width="17" height="12" rx="3"/>
+      <path d="M123 79h17m-13 3h3m15-2h31"/>
+    </g>
+    <rect x="124" y="104" width="29" height="22" rx="5" fill="url(#chipGrad)"/>
+    <path d="M134 104v22m9-22v22m-19-14h29m-29 6h29" stroke="#7da4d8" opacity=".75"/>
+    <path d="M125 144h19m6 0h19m6 0h19" stroke="#e8f1ff" stroke-width="3" stroke-linecap="round"/>
+  </g>
+  <g transform="rotate(5 280 161)">
+    <rect x="240" y="144" width="88" height="38" rx="9" fill="#17386b" opacity=".12" transform="translate(0 4)"/>
+    <rect x="240" y="144" width="88" height="38" rx="9" fill="#fff" stroke="#d9e5f5"/>
+    <circle cx="259" cy="163" r="8.5" fill="#2c64b7"/>
+    <path d="m255.5 163 2.4 2.5 4.5-4.7" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M275 158.5h33m-33 9h22" stroke="#9eb4d4" stroke-width="2" stroke-linecap="round"/>
+  </g>
+</svg>
