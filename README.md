@@ -34,11 +34,22 @@ xkt-data/  数据库访问逻辑、MySQL/SQLite 建表脚本和迁移工具，�
 
 ## Windows 本地启动
 
-下载 [v1.1.1 源码 ZIP](https://github.com/LiZ4486/fankatong/archive/refs/tags/v1.1.1.zip)，解压后双击项目根目录的 `start.bat`。已有项目源码时，可单独下载 [start.bat](https://github.com/LiZ4486/fankatong/releases/download/v1.1.1/start.bat)，放在与 `xkt`、`xkt-data` 同级的目录。
+从 [v1.2.0 发布页](https://github.com/LiZ4486/fankatong/releases/tag/v1.2.0) 下载 **Fankatong-v1.2.0-Windows-x64.zip**，完整解压到可写目录，再双击 `start.bat`。压缩包包含网站、建表脚本和 PHP 8.4.28；初次运行默认使用 SQLite，可在后台登录框填充演示账号。Windows 10/11 x64 如提示缺少 VCRUNTIME DLL，请安装微软 Visual C++ x64 运行库。
 
-脚本优先调用本机小皮的 `D:\phpstudy_pro\Extensions\php\php8.2.9nts\php.exe`，也支持 PATH 中的 PHP 8.2 或更高版本。需要启用 pdo_sqlite 和 mbstring。
+打开 <http://127.0.0.1:8081/> 进入学生端，或打开 <http://127.0.0.1:8081/admin/> 进入后台。关闭命令窗口即可停止服务。SQLite 演示记录保存在 `%LOCALAPPDATA%\Fankatong\campus_card.sqlite3`。
 
-启动后访问 <http://127.0.0.1:8081/>，管理后台在 <http://127.0.0.1:8081/admin/>。关闭命令窗口即可停止服务。本地数据保存在 `%LOCALAPPDATA%\Fankatong\campus_card.sqlite3`，可继续使用上一版的演示记录。
+**使用独立 MySQL 服务**（可选，无需小皮）
+
+1. 启动已有的 MySQL 5.7 或 8.x 服务。首次部署时新建专用空库（字符集 utf8mb4），导入 `xkt-data/schema.mysql.sql`。沿用已有饭卡通数据库时跳过导入。
+2. 在解压目录创建 `xkt-data/mysql.local.php`，按下方「云端部署」第 2 步填写数据库地址、端口、库名、用户名和密码，给应用账号分配该库的读写权限。
+3. 新库首次使用时，在项目目录的 PowerShell 执行下面命令，设置后台账号 `admin` 的初始密码，然后访问一次学生端首页。已有管理员的库可直接双击 BAT。
+
+   ```powershell
+   $env:CARD_ADMIN_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host '设置本地后台密码' -AsSecureString)).Password
+   try { .\start.bat } finally { Remove-Item Env:CARD_ADMIN_PASSWORD }
+   ```
+
+BAT 检测到 MySQL 配置后始终连接该库；连接失败会显示提示。切换配置不会搬迁原 SQLite 记录。直接下载 GitHub 的 Source code 包时，需要自己安装 PHP 8.2+，启用 mbstring 和对应的 PDO 数据库扩展。脚本依次查找随包 PHP、PATH 中的 PHP、本机小皮的 PHP。
 
 ## 使用 PHP 源码运行
 
@@ -74,7 +85,7 @@ php -S 127.0.0.1:8081 -t xkt
 
    这个值必须和浏览器地址栏完全一致（含 `https://`，结尾不要加 `/`），否则接口会返回 403。
 
-4. 新建空库时，首次访问会自动建表。若要把已有 SQLite 数据迁到 MySQL：先备份数据库，按 `xkt-data/migrate-mysql.php` 顶部注释准备 `mysql.next.php`，再执行 `php xkt-data/migrate-mysql.php`，脚本完成切换后会生成 `mysql.local.php`。
+4. 新建空库时先导入 `xkt-data/schema.mysql.sql` 并配置管理员。若要把已有 SQLite 数据迁到 MySQL：先备份数据库，按 `xkt-data/migrate-mysql.php` 顶部注释准备 `mysql.next.php`，再执行 `php xkt-data/migrate-mysql.php`，脚本完成切换后会生成 `mysql.local.php`。
 
 ## 数据与安全
 
@@ -84,8 +95,9 @@ php -S 127.0.0.1:8081 -t xkt
 
 ## 版本
 
-当前版本：**v1.1.1**（2026-12-05）
+当前版本：**v1.2.0**（2026-12-05）
 
+- `v1.2.0`：提供免小皮便携包和本地 MySQL 启动支持。
 - `v1.1.1`：改用 BAT 调用本机 PHP 启动服务。
 - `v1.1.0`：新增 Windows x64 单文件本地启动程序。
 - `v1.0.1`：更新部署说明，补充免登录申请、学号查进度、查询码看详情，以及 MySQL / `CARD_PUBLIC_ORIGIN` 配置。
