@@ -32,13 +32,13 @@ xkt/        网页、静态资源和 PHP 接口，Web 服务公开目录
 xkt-data/  数据库访问逻辑、MySQL/SQLite 建表脚本和迁移工具，放在公开目录之外
 ```
 
-## Windows 一键启动
+## Windows 本地启动
 
-从 [v1.1.0 发布页](https://github.com/LiZ4486/fankatong/releases/tag/v1.1.0) 下载 **Fankatong-v1.1.0-Windows-x64.exe**，双击即可打开本地学生端。启动窗口也可打开管理后台。关闭启动窗口即可停止服务。
+下载 [v1.1.1 源码 ZIP](https://github.com/LiZ4486/fankatong/archive/refs/tags/v1.1.1.zip)，解压后双击项目根目录的 `start.bat`。已有项目源码时，可单独下载 [start.bat](https://github.com/LiZ4486/fankatong/releases/download/v1.1.1/start.bat)，放在与 `xkt`、`xkt-data` 同级的目录。
 
-支持 Windows 10/11 x64，需要 .NET Framework 4.7.2 或更高版本，以及 Microsoft Visual C++ x64 运行库。程序内置 PHP 和 SQLite，首次启动生成独立的本地演示数据。申请记录保存在 `%LOCALAPPDATA%\Fankatong\campus_card.sqlite3`，重启后可继续查看。后台登录框可填入本地演示账号。
+脚本优先调用本机小皮的 `D:\phpstudy_pro\Extensions\php\php8.2.9nts\php.exe`，也支持 PATH 中的 PHP 8.2 或更高版本。需要启用 pdo_sqlite 和 mbstring。
 
-在 Windows 上从源码构建：安装 Python 3，运行 `python windows/build.py --output Fankatong-v1.1.0-Windows-x64.exe`。构建脚本下载并校验 PHP 官方归档。
+启动后访问 <http://127.0.0.1:8081/>，管理后台在 <http://127.0.0.1:8081/admin/>。关闭命令窗口即可停止服务。本地数据保存在 `%LOCALAPPDATA%\Fankatong\campus_card.sqlite3`，可继续使用上一版的演示记录。
 
 ## 使用 PHP 源码运行
 
@@ -84,8 +84,9 @@ php -S 127.0.0.1:8081 -t xkt
 
 ## 版本
 
-当前版本：**v1.1.0**（2026-12-05）
+当前版本：**v1.1.1**（2026-12-05）
 
+- `v1.1.1`：改用 BAT 调用本机 PHP 启动服务。
 - `v1.1.0`：新增 Windows x64 单文件本地启动程序。
 - `v1.0.1`：更新部署说明，补充免登录申请、学号查进度、查询码看详情，以及 MySQL / `CARD_PUBLIC_ORIGIN` 配置。
 - `v1.0.0`：首个公开版本。
