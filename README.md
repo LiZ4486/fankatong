@@ -38,12 +38,6 @@
 
 [下载 Visio 版（.vsdx）](docs/replacement-er.vsdx) · [下载可编辑 ER 图（draw.io）](docs/replacement-er.drawio) · [查看 MySQL 建表脚本](xkt-data/schema.mysql.sql)
 
-**带字段的数据库 ER 图**（论文与答辩用）
-
-![饭卡通数据库 ER 图（主要字段、主键和外键）](docs/replacement-er-fields.png)
-
-[下载 Visio 字段版](docs/replacement-er-fields.vsdx) · [下载高清 PNG](docs/replacement-er-fields.png) · [下载 draw.io 字段版](docs/replacement-er-fields.drawio)
-
 ## 技术栈
 
 - 本地演示：PHP 8.2+、SQLite（`pdo_sqlite`、`mbstring`）。
