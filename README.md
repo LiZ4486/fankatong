@@ -28,7 +28,7 @@
 
 ![饭卡通补办业务流程图](docs/replacement-flow.png)
 
-[下载可编辑流程图（draw.io）](docs/replacement-flow.drawio)
+[下载 Visio 版（.vsdx）](docs/replacement-flow.vsdx) · [下载可编辑流程图（draw.io）](docs/replacement-flow.drawio)
 
 ### 数据库 ER 图
 
@@ -36,7 +36,7 @@
 
 ![饭卡通数据库 ER 图](docs/replacement-er.png)
 
-[下载可编辑 ER 图（draw.io）](docs/replacement-er.drawio) · [查看 MySQL 建表脚本](xkt-data/schema.mysql.sql)
+[下载 Visio 版（.vsdx）](docs/replacement-er.vsdx) · [下载可编辑 ER 图（draw.io）](docs/replacement-er.drawio) · [查看 MySQL 建表脚本](xkt-data/schema.mysql.sql)
 
 ## 技术栈
 
