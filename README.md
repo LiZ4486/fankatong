@@ -20,6 +20,24 @@
 - 审核通过或填写原因驳回，安排取卡时间与窗口。
 - 处理改期、逾期未领和确认领卡，回复学生评价。
 
+## 业务流程与数据库设计
+
+### 饭卡补办流程
+
+从学生提交申请读到窗口领卡，两侧分支标出撤回、驳回、改期与逾期处理。
+
+![饭卡通补办业务流程图](docs/replacement-flow.png)
+
+[下载可编辑流程图（draw.io）](docs/replacement-flow.drawio)
+
+### 数据库 ER 图
+
+补办申请关联办理记录、通知、改期请求和服务评价。通知通过申请编号和学生编号共同关联到对应申请；每份申请最多有一条服务评价。
+
+![饭卡通数据库 ER 图](docs/replacement-er.png)
+
+[下载可编辑 ER 图（draw.io）](docs/replacement-er.drawio) · [查看 MySQL 建表脚本](xkt-data/schema.mysql.sql)
+
 ## 技术栈
 
 - 本地演示：PHP 8.2+、SQLite（`pdo_sqlite`、`mbstring`）。
