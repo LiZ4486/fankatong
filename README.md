@@ -32,15 +32,15 @@
 
 ### 数据库 ER 图
 
-按阿里云 MySQL 实库的 10 张表和 9 条外键拆成三页。每张图都标出主要字段的中文含义，并用示例说明记录如何关联。
+按阿里云 MySQL 实库的 10 张表和 9 条外键拆成三页。每页标出主要字段和表之间的关系，并配有示例。
 
-1. [申请与账号](docs/replacement-er.png) 展示补办申请如何关联用户、登录会话和办理记录，并带出独立的系统配置表。
-2. [通知、改期与评价](docs/replacement-er-application.png) 以申请 ID 42 为例，展示通知如何核对归属、改期如何保留历史、评价如何限制为一条。
-3. [在线客服](docs/replacement-er-support.png) 展示同一个会话怎样保存学生留言和管理员回复。
+1. [申请与账号](docs/replacement-er.png) 展示注册信息存在哪里，登录会话和补办申请如何关联用户，以及学生提交和管理员审核如何留下办理记录。
+2. [通知、改期与评价](docs/replacement-er-application.png) 说明旧单关联到学生账号后，通知怎样通过复合外键同步更新归属，并展示改期和评价的关系。
+3. [在线客服](docs/replacement-er-support.png) 展示访客留言、机器人回复和管理员回复如何归在同一个客服会话。
 
 ![第 1 页：申请与账号](docs/replacement-er.png)
 
-[下载三页 Visio 版（.vsdx）](docs/replacement-er.vsdx) · [下载三页 draw.io 版](docs/replacement-er.drawio) · [查看仓库 MySQL 建表脚本](xkt-data/schema.mysql.sql)
+[下载三页 Visio 版（.vsdx）](docs/replacement-er.vsdx) · [下载三页 draw.io 版](docs/replacement-er.drawio)
 
 ## 技术栈
 
