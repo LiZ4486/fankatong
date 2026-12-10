@@ -11,7 +11,7 @@ require __DIR__ . '/db.php';
 $activeConfig = __DIR__ . '/mysql.local.php';
 $stagedConfig = __DIR__ . '/mysql.next.php';
 $tables = ['settings', 'users', 'sessions', 'applications', 'application_events',
-    'notifications', 'reschedule_requests', 'application_feedback'];
+    'notifications', 'reschedule_requests', 'application_feedback', 'support_conversations', 'support_messages'];
 $binaryColumns = ['password_salt', 'password_hash', 'token_hash'];
 
 function quoteIdentifier(string $name): string
@@ -48,7 +48,10 @@ try {
     }
 
     $stage = '备份 SQLite';
-    $source = __DIR__ . '/campus_card.sqlite3';
+    $source = $argv[1] ?? __DIR__ . '/campus_card.sqlite3';
+    if (!is_file($source)) {
+        throw new RuntimeException('找不到 SQLite 数据文件。');
+    }
     $backupDir = __DIR__ . '/backups';
     if (!is_dir($backupDir) && !mkdir($backupDir)) {
         throw new RuntimeException('无法建立备份目录。');
@@ -67,10 +70,37 @@ try {
         $from->close();
     }
     $sqlite = new PDO('sqlite:' . $snapshot, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-    if (!in_array((int) $sqlite->query('PRAGMA user_version')->fetchColumn(), [2, 3], true)
+    $version = (int) $sqlite->query('PRAGMA user_version')->fetchColumn();
+    if (!in_array($version, [2, 3, 4, 5], true)
         || $sqlite->query('PRAGMA integrity_check')->fetchAll(PDO::FETCH_COLUMN) !== ['ok']
         || $sqlite->query('PRAGMA foreign_key_check')->fetch() !== false) {
-        throw new RuntimeException('SQLite 快照不是完整的 v2 或 v3 结构。');
+        throw new RuntimeException('SQLite 快照不是完整的 v2 至 v5 结构。');
+    }
+
+    if ($version < 5) {
+        $stage = '升级 SQLite 迁移快照';
+        $sqlite->exec('PRAGMA foreign_keys = OFF');
+        $sqlite->beginTransaction();
+        try {
+            for ($upgrade = $version + 1; $upgrade <= 5; ++$upgrade) {
+                $sql = file_get_contents(__DIR__ . "/upgrade-v$upgrade.sql");
+                if ($sql === false || trim($sql) === '') {
+                    throw new RuntimeException('无法读取旧数据库的升级脚本。');
+                }
+                $sqlite->exec($sql);
+            }
+            if ($sqlite->query('PRAGMA foreign_key_check')->fetch() !== false
+                || $sqlite->query('PRAGMA quick_check')->fetchAll(PDO::FETCH_COLUMN) !== ['ok']) {
+                throw new RuntimeException('升级后的 SQLite 快照校验未通过。');
+            }
+            $sqlite->exec('PRAGMA user_version = 5');
+            $sqlite->commit();
+        } catch (Throwable $error) {
+            $sqlite->rollBack();
+            throw $error;
+        } finally {
+            $sqlite->exec('PRAGMA foreign_keys = ON');
+        }
     }
 
     $stage = '创建 MySQL 数据表';

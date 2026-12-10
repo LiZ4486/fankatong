@@ -1,24 +1,27 @@
 # 饭卡通
 
-校园饭卡在线补办平台：学生免注册提交申请，管理员在线审核、安排取卡，窗口核验后生成领取回执。
+学生注册并登录后可申请补办饭卡。管理员在线审核、安排取卡，窗口核验后生成领取回执。
 
-- 学生端：<https://106.14.208.94/>
-- 管理后台：<https://106.14.208.94/admin/>
+- [学生端](https://mikunya.cn/)
+- [管理后台](https://mikunya.cn/admin/)
+- [学生演示](https://mikunya.cn/demo/) · [管理员演示](https://mikunya.cn/demo/admin/)
 
 ## 功能
 
-**学生端（无需登录）**
+**学生端**
 
-- 填写班级、姓名、联院学号和补办理由即可提交，不需要注册或登录。
-- 提交成功后生成 32 位查询码，请学生自行保存。
-- 输入联院学号可查看最近一份申请的状态。
-- 凭查询码可查看取卡时间、地点和回执，也可撤回、申请改期或评价。
+- 使用联院学号、姓名、班级和密码注册，之后用联院学号和密码登录。新注册的联院学号须为 4 至 32 位英文字母或数字。
+- 提交补办申请时只填写补办理由，系统自动使用账号中的学生信息。
+- 在「我的申请」查看进度、取卡安排和回执，也可撤回、申请改期或评价。
+- 以前未登录提交的申请可在「我的申请」中输入原查询码关联，账号学号须与申请相符。
+- 通过「在线客服」免登录咨询。机器人先回答常见问题，无法匹配时自动转人工，也可主动点击「转人工」。
 
 **管理端**
 
 - 查看和筛选申请，按姓名、学号或编号搜索。
 - 审核通过或填写原因驳回，安排取卡时间与窗口。
 - 处理改期、逾期未领和确认领卡，回复学生评价。
+- 在「客服会话」处理转人工的访客留言，待回复项优先显示，客服可查看机器人与访客的前文。
 
 ## 业务流程与数据库设计
 
@@ -48,44 +51,28 @@
 
 ## 技术栈
 
-- 本地演示：PHP 8.2+、SQLite（`pdo_sqlite`、`mbstring`）。
-- 线上部署：Nginx、PHP 8.4、MySQL 8.x（`pdo_mysql`），HTTPS。
+- 本地与云端均使用 PHP 8.2+ 和 MySQL，PHP 需启用 `pdo_mysql` 和 `mbstring`。
+- 云端使用 Nginx 提供 HTTPS。
 
 ## 目录
 
 ```text
 xkt/        网页、静态资源和 PHP 接口，Web 服务公开目录
-xkt-data/  数据库访问逻辑、MySQL/SQLite 建表脚本和迁移工具，放在公开目录之外
+xkt-data/  数据库访问逻辑、MySQL 建表脚本及旧数据迁移工具，放在公开目录之外
 ```
 
 ## Windows 本地启动
 
-从 [v1.2.0 发布页](https://github.com/LiZ4486/fankatong/releases/tag/v1.2.0) 下载 **Fankatong-v1.2.0-Windows-x64.zip**，完整解压到可写目录，再双击 `start.bat`。压缩包包含网站、建表脚本和 PHP 8.4.28；初次运行默认使用 SQLite，可在后台登录框填充演示账号。Windows 10/11 x64 如提示缺少 VCRUNTIME DLL，请安装微软 Visual C++ x64 运行库。
-
-打开 <http://127.0.0.1:8081/> 进入学生端，或打开 <http://127.0.0.1:8081/admin/> 进入后台。关闭命令窗口即可停止服务。SQLite 演示记录保存在 `%LOCALAPPDATA%\Fankatong\campus_card.sqlite3`。
-
-**使用独立 MySQL 服务**（可选，无需小皮）
-
-1. 启动已有的 MySQL 5.7 或 8.x 服务。首次部署时新建专用空库（字符集 utf8mb4），导入 `xkt-data/schema.mysql.sql`。沿用已有饭卡通数据库时跳过导入。
-2. 在解压目录创建 `xkt-data/mysql.local.php`，按下方「云端部署」第 2 步填写数据库地址、端口、库名、用户名和密码，给应用账号分配该库的读写权限。
-3. 新库首次使用时，在项目目录的 PowerShell 执行下面命令，设置后台账号 `admin` 的初始密码，然后访问一次学生端首页。已有管理员的库可直接双击 BAT。
+1. 启动 MySQL 5.7 或 8.x。首次部署时新建专用空库（字符集 utf8mb4），导入 `xkt-data/schema.mysql.sql`。使用已有饭卡通库时，按下方的升级步骤更新表结构。
+2. 在项目目录下创建 `xkt-data/mysql.local.php`，按「云端部署」第 2 步填写连接信息，并为应用账号分配该库的读写权限。
+3. 已有管理员时，双击 `start.bat` 即可。若使用新库，在项目目录的 PowerShell 中执行以下命令设置 `admin` 的初始密码并启动网站。
 
    ```powershell
    $env:CARD_ADMIN_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host '设置本地后台密码' -AsSecureString)).Password
    try { .\start.bat } finally { Remove-Item Env:CARD_ADMIN_PASSWORD }
    ```
 
-BAT 检测到 MySQL 配置后始终连接该库；连接失败会显示提示。切换配置不会搬迁原 SQLite 记录。直接下载 GitHub 的 Source code 包时，需要自己安装 PHP 8.2+，启用 mbstring 和对应的 PDO 数据库扩展。脚本依次查找随包 PHP、PATH 中的 PHP、本机小皮的 PHP。
-
-## 使用 PHP 源码运行
-
-在仓库根目录执行：
-
-```sh
-php -S 127.0.0.1:8081 -t xkt
-```
-
-打开 <http://127.0.0.1:8081/> 访问学生端，打开 <http://127.0.0.1:8081/admin/> 访问后台。首次运行会在可写的 `xkt-data` 目录创建本地演示数据库，后台登录框提供演示账号填充按钮。
+通过 <http://127.0.0.1:8081/> 访问学生端，通过 <http://127.0.0.1:8081/admin/> 访问后台。关闭命令窗口即可停止服务。脚本依次查找项目内的便携 PHP、PATH 中的 PHP 和本机小皮的 PHP。也可以在完成 MySQL 配置后用 `php -S 127.0.0.1:8081 -t xkt` 启动。
 
 ## 云端部署
 
@@ -111,17 +98,46 @@ php -S 127.0.0.1:8081 -t xkt
 
    这个值必须和浏览器地址栏完全一致（含 `https://`，结尾不要加 `/`），否则接口会返回 403。
 
-4. 新建空库时先导入 `xkt-data/schema.mysql.sql` 并配置管理员。若要把已有 SQLite 数据迁到 MySQL：先备份数据库，按 `xkt-data/migrate-mysql.php` 顶部注释准备 `mysql.next.php`，再执行 `php xkt-data/migrate-mysql.php`，脚本完成切换后会生成 `mysql.local.php`。
+4. 新建空库时先导入 `xkt-data/schema.mysql.sql`。在项目根目录用 Bash 输入初始管理员密码，创建 `admin` 账号。
+
+   ```bash
+   read -rs -p '设置初始管理员密码：' CARD_ADMIN_PASSWORD
+   printf '\n'
+   CARD_ADMIN_PASSWORD="$CARD_ADMIN_PASSWORD" php -r 'require "xkt-data/db.php"; (new CardDb(require "xkt-data/mysql.local.php"))->initialize(false, getenv("CARD_ADMIN_PASSWORD") ?: null);'
+   unset CARD_ADMIN_PASSWORD
+   ```
+
+   已有管理员账号时可直接登录。
+
+**单独部署演示环境**
+
+将演示 MySQL 库的专用账号和连接配置写入 `xkt-data/mysql.demo.php`，格式与正式库相同。为演示库导入建表脚本。Nginx 将 `/demo/` 和 `/demo/admin/` 分别映射到已有的两个入口页面，并让 `/demo/api.php` 执行 `xkt/api.php`，同时传入 `CARD_DEMO_SITE=1` 和对应的 `CARD_PUBLIC_ORIGIN`。访问演示入口即可使用页面上的演示登录按钮。
+
+**升级已有 MySQL 站点**
+
+先备份数据库。尚无客服表时先导入 `xkt-data/upgrade-v4.mysql.sql`，再导入 `xkt-data/upgrade-v5.mysql.sql` 添加机器人消息标记和转人工状态。导入 `xkt-data/upgrade-v6.mysql.sql` 后，关联旧申请时通知会随申请归入学生账号。升级脚本可重复执行。数据库升级完成后更新网页、接口及数据库代码。
+
+## 导入旧 SQLite 数据
+
+旧数据可通过独立命令行工具导入到专用空 MySQL 库。停止仍在使用旧数据库的网站，准备 `xkt-data/mysql.next.php`（格式与 `mysql.local.php` 相同），再运行以下命令。工具会先备份 SQLite 数据，校验导入内容后启用目标 MySQL 配置。请在迁移用的项目副本中运行，以便保留当前站点的数据库配置。
+
+```powershell
+php xkt-data/migrate-mysql.php "$env:LOCALAPPDATA/Fankatong/campus_card.sqlite3"
+```
+
+如果旧数据库在其他位置，把命令中的路径改成实际位置。迁移命令需要 `sqlite3`、`pdo_sqlite` 和 `pdo_mysql`，网站和启动脚本只需要 MySQL 驱动。
 
 ## 数据与安全
 
 - `.gitignore` 已排除 `mysql.*.php`、数据库文件、备份、锁文件和日志。
-- 生产环境关闭演示数据，管理员密码单独设置，不要使用演示密码。
+- 演示站点使用独立演示数据库和会话。正式站点请配置自己的管理员密码。
 - 数据库和业务代码放在 Web 根目录之外；接口校验登录角色、数据归属和请求来源。
 
 ## 版本
 
-当前版本：**v1.2.0**（2026-12-05）
+最近发布：**v1.3.0**（2026-12-11）
+
+- `v1.3.0`：发布 PHP + MySQL 源码版，包含学生注册与登录、在线客服、隔离演示环境和表单优化。
 
 - `v1.2.0`：提供免小皮便携包和本地 MySQL 启动支持。
 - `v1.1.1`：改用 BAT 调用本机 PHP 启动服务。

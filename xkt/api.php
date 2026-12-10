@@ -6,7 +6,6 @@ ini_set('display_errors', '0');
 error_reporting(E_ALL);
 date_default_timezone_set('Asia/Shanghai');
 
-const CARD_COOKIE = 'card_session';
 const CARD_TTL = 43200;
 const CARD_BODY_LIMIT = 16384;
 const CARD_FILTERS = [
@@ -30,6 +29,10 @@ function jsonResult(int $status, array $body): never
 $remote = $_SERVER['REMOTE_ADDR'] ?? '';
 $host = strtolower($_SERVER['HTTP_HOST'] ?? '');
 $isTestServer = PHP_SAPI === 'cli-server';
+$demoSite = ($_SERVER['CARD_DEMO_SITE'] ?? '') === '1';
+define('CARD_COOKIE', $demoSite ? 'card_demo_session' : 'card_session');
+define('CARD_SUPPORT_COOKIE', $demoSite ? 'card_demo_support' : 'card_support');
+define('CARD_COOKIE_PATH', $demoSite ? '/demo/' : '/');
 $publicOrigin = $_SERVER['CARD_PUBLIC_ORIGIN'] ?? getenv('CARD_PUBLIC_ORIGIN', true);
 $isPublic = is_string($publicOrigin) && $publicOrigin !== '';
 if ($isPublic) {
@@ -153,7 +156,13 @@ function tokenFromCookie(): ?string
 function sendSessionCookie(?string $token): void
 {
     $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? '; Secure' : '';
-    header('Set-Cookie: ' . CARD_COOKIE . '=' . ($token ?? '') . '; Path=/; HttpOnly; SameSite=Strict; Max-Age=' . ($token === null ? 0 : CARD_TTL) . $secure);
+    header('Set-Cookie: ' . CARD_COOKIE . '=' . ($token ?? '') . '; Path=' . CARD_COOKIE_PATH . '; HttpOnly; SameSite=Strict; Max-Age=' . ($token === null ? 0 : CARD_TTL) . $secure);
+}
+
+function supportVisitor(): ?string
+{
+    $cookie = $_COOKIE[CARD_SUPPORT_COOKIE] ?? null;
+    return is_string($cookie) && preg_match('/\A[0-9a-f]{64}\z/D', $cookie) ? $cookie : null;
 }
 
 function requireRole(CardDb $db, string $role, ?string $token): array
@@ -236,35 +245,48 @@ try {
         sameOrigin($host);
         $input = readBody();
     }
-    $mysqlConfig = $privateDir . '/mysql.local.php';
-    $sqliteOverride = $isTestServer && !$isPublic ? getenv('CARD_DB_PATH', true) : false;
-    if ($isPublic && !is_file($mysqlConfig)) {
-        throw new CardError(503, '数据库正在配置，请稍后重试。');
+    $mysqlConfig = $privateDir . ($demoSite ? '/mysql.demo.php' : '/mysql.local.php');
+    if (!is_file($mysqlConfig)) {
+        throw new CardError(503, '请先配置饭卡通的 MySQL 数据库。');
     }
-    if ($sqliteOverride || !is_file($mysqlConfig)) {
-        // Keep SQLite requests from writing while the CLI importer takes its cutover snapshot.
-        $migrationLock = fopen($privateDir . '/mysql-cutover.lock', 'c');
-        if ($migrationLock === false || !flock($migrationLock, LOCK_SH | LOCK_NB)) {
-            throw new CardError(503, '数据库正在切换，请稍后重试。');
-        }
-        clearstatcache(true, $mysqlConfig);
+    $config = require $mysqlConfig;
+    if (!is_array($config)) {
+        throw new CardError(503, 'MySQL 数据库配置格式不正确。');
     }
-    $storage = !$sqliteOverride && is_file($mysqlConfig)
-        ? require $mysqlConfig
-        : ($sqliteOverride ?: $privateDir . '/campus_card.sqlite3');
-    $db = new CardDb($storage);
-    $demo = $db->initialize(
-        !$isPublic && getenv('CARD_NO_DEMO', true) !== '1',
-        $isPublic ? null : (getenv('CARD_ADMIN_PASSWORD', true) ?: null)
-    );
-    if ($isPublic && $demo) {
-        throw new CardError(503, '请为云端部署配置独立的生产模式数据库。');
+    $db = new CardDb($config);
+    $demo = $db->initialize($demoSite, !$isPublic && !$demoSite ? (getenv('CARD_ADMIN_PASSWORD', true) ?: null) : null);
+    if (($isPublic || $demoSite) && $demo !== $demoSite) {
+        throw new CardError(503, '站点数据库环境配置不正确。');
     }
     $token = tokenFromCookie();
 
     if ($method === 'GET') {
         if ($route === '/api/session') {
-            jsonResult(200, ['user' => $db->getUser($token), 'demo' => $demo]);
+            jsonResult(200, ['user' => $db->getUser($token), 'demo' => $demo, 'demo_site' => $demoSite]);
+        }
+        if ($route === '/api/support') {
+            sameOrigin($host);
+            $visitor = supportVisitor();
+            if ($visitor === null) {
+                $visitor = bin2hex(random_bytes(32));
+                setcookie(CARD_SUPPORT_COOKIE, $visitor, [
+                    'expires' => time() + 30 * 86400, 'path' => CARD_COOKIE_PATH,
+                    'secure' => $isPublic, 'httponly' => true, 'samesite' => 'Strict',
+                ]);
+            }
+            jsonResult(200, $db->supportForVisitor($visitor));
+        }
+        if ($route === '/api/admin/support') {
+            requireRole($db, 'admin', $token);
+            $page = filter_var($_GET['page'] ?? 1, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 100000]]);
+            if ($page === false) {
+                throw new CardError(400, '会话列表页码无效。');
+            }
+            jsonResult(200, $db->supportInbox($page));
+        }
+        if (preg_match('#\A/api/admin/support/([0-9]{1,19})\z#D', $route, $match)) {
+            requireRole($db, 'admin', $token);
+            jsonResult(200, $db->supportForAdmin(pathId($match[1])));
         }
         if ($route === '/api/student/dashboard') {
             $student = requireRole($db, 'student', $token);
@@ -285,38 +307,68 @@ try {
             jsonResult(200, ['application' => $db->application($id, $user['role'] === 'student' ? (int) $user['id'] : null)]);
         }
     } else {
+        if (in_array($route, ['/api/support', '/api/support/transfer'], true)) {
+            $visitor = supportVisitor();
+            if ($visitor === null) {
+                throw new CardError(400, '请启用浏览器 Cookie，再刷新客服页面。');
+            }
+            $transfer = $route === '/api/support/transfer';
+            onlyKeys($input, ...($transfer ? [] : ['body']));
+            $db->sendSupportMessage($visitor, $remote, $transfer ? null : cardText($input, 'body', '消息', 1000, false, true));
+            jsonResult(201, $db->supportForVisitor($visitor));
+        }
+        if (preg_match('#\A/api/admin/support/([0-9]{1,19})\z#D', $route, $match)) {
+            $admin = requireRole($db, 'admin', $token);
+            $id = pathId($match[1]);
+            onlyKeys($input, 'body');
+            $db->replyToSupport($id, (int) $admin['id'], cardText($input, 'body', '回复内容', 1000, false, true));
+            jsonResult(201, $db->supportForAdmin($id));
+        }
+        if ($route === '/api/register') {
+            onlyKeys($input, 'class_name', 'name', 'student_no', 'password');
+            if ($db->getUser($token) !== null) {
+                throw new CardError(409, '请先退出当前账号，再注册新账号。');
+            }
+            $studentNo = strtolower(cardText($input, 'student_no', '联院学号', 32));
+            if (!preg_match('/\A[a-z0-9]{4,32}\z/D', $studentNo)) {
+                throw new CardError(400, '联院学号需为 4 至 32 位英文字母或数字。');
+            }
+            $password = $input['password'] ?? null;
+            if (!is_string($password) || strlen($password) > 512 || mb_strlen($password, 'UTF-8') < 8
+                || mb_strlen($password, 'UTF-8') > 128 || preg_match('/\A\s*\z/u', $password)) {
+                throw new CardError(400, '请设置 8 至 128 个字符的密码。');
+            }
+            $name = cardText($input, 'name', '姓名', 120);
+            $className = cardText($input, 'class_name', '班级', 100);
+            $db->registerStudent($studentNo, $name, $className, $password);
+            [$user, $freshToken] = $db->login($studentNo, $password, 'student', $token);
+            sendSessionCookie($freshToken);
+            jsonResult(201, ['user' => $user]);
+        }
         if ($route === '/api/apply') {
+            $student = requireRole($db, 'student', $token);
             onlyKeys($input, 'class_name', 'name', 'student_no', 'description');
-            $fields = [
-                'class_name' => cardText($input, 'class_name', '班级', 100),
-                'name' => cardText($input, 'name', '姓名', 120),
-                'student_no' => cardText($input, 'student_no', '联院学号', 64),
-                'description' => cardText($input, 'description', '补办理由', 500, false, true),
-            ];
-            jsonResult(201, $db->submitForm($fields, $db->getUser($token)));
+            $description = cardText($input, 'description', '补办理由', 500, false, true);
+            $application = $db->submit($student, 'other', '', $description);
+            jsonResult(201, ['application' => $application, 'number' => $application['number']]);
         }
         if ($route === '/api/progress') {
+            $student = requireRole($db, 'student', $token);
             onlyKeys($input, 'student_no');
-            $studentNo = cardText($input, 'student_no', '联院学号', 64);
-            jsonResult(200, ['status' => $db->latestStatus($studentNo)]);
+            $studentNo = cardText($input, 'student_no', '联院学号', 64, true);
+            if ($studentNo !== '' && strcasecmp($studentNo, $student['username']) !== 0) {
+                throw new CardError(403, '只能查看当前账号的补办进度。');
+            }
+            jsonResult(200, ['status' => $db->latestStatus((int) $student['id'])]);
         }
-        if ($route === '/api/receipt') {
+        if ($route === '/api/student/claim' || $route === '/api/receipt') {
+            $student = requireRole($db, 'student', $token);
             onlyKeys($input, 'code');
-            $code = strtolower(cardText($input, 'code', '查询码', 32));
+            $code = strtolower(cardText($input, 'code', '旧查询码', 32));
             if (!preg_match('/\A[0-9a-f]{32}\z/D', $code)) {
-                throw new CardError(400, '请输入提交成功后获得的 32 位查询码。');
+                throw new CardError(400, '请输入旧申请的 32 位查询码。');
             }
-            if (($db->getUser($token)['role'] ?? null) === 'admin') {
-                throw new CardError(409, '请在独立的浏览器窗口查询，或先退出管理后台。');
-            }
-            try {
-                [$user, $freshToken] = $db->login(CardDb::receiptUsername($code), $code, 'student', $token);
-            } catch (CardError $error) {
-                if ($error->status !== 401) throw $error;
-                throw new CardError(401, '查询码无效，请核对后再试。');
-            }
-            sendSessionCookie($freshToken);
-            jsonResult(200, ['user' => $user]);
+            jsonResult(200, ['application' => $db->claimLegacyApplication($student, $code)]);
         }
         if ($route === '/api/login') {
             onlyKeys($input, 'username', 'password', 'role');
@@ -338,9 +390,6 @@ try {
         }
         if ($route === '/api/student/applications') {
             $user = requireRole($db, 'student', $token);
-            if (str_starts_with($user['username'], 'guest-')) {
-                throw new CardError(403, '请通过免注册补办表单提交。');
-            }
             onlyKeys($input, 'reason', 'phone', 'description');
             $reason = cardEnum($input, 'reason', ['lost', 'damaged', 'other'], '请选择有效的补办原因。');
             $phone = cardText($input, 'phone', '联系手机号码', 11);
@@ -376,7 +425,7 @@ try {
     jsonResult($e->status, ['error' => $e->getMessage()]);
 } catch (PDOException $e) {
     // Do not return paths, SQL statements or transport diagnostics to the browser.
-    if (in_array($e->errorInfo[1] ?? null, [5, 6, 1205, 1213], true)) {
+    if (in_array($e->errorInfo[1] ?? null, [1205, 1213], true)) {
         jsonResult(503, ['error' => '服务繁忙，请稍后重试。']);
     }
     error_log('Campus card: database request failed (' . $e->getCode() . ')');

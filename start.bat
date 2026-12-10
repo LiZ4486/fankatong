@@ -15,30 +15,15 @@ if not exist "%phpExe%" goto missing_php
 :check_php
 set "CARD_PRIVATE_DIR=%CD%\xkt-data"
 set "CARD_PUBLIC_ORIGIN="
-set "CARD_DB_PATH="
-if exist "xkt-data\mysql.local.php" goto use_mysql
+if not exist "xkt-data\mysql.local.php" goto missing_mysql_config
 
-:use_sqlite
-set "dbDriver=pdo_sqlite"
-set "CARD_NO_DEMO=0"
-set "CARD_DB_PATH=%LOCALAPPDATA%\Fankatong\campus_card.sqlite3"
-if not exist "%LOCALAPPDATA%\Fankatong\" mkdir "%LOCALAPPDATA%\Fankatong"
-if not exist "%LOCALAPPDATA%\Fankatong\" goto failed
-goto check_driver
-
-:use_mysql
-set "dbDriver=pdo_mysql"
-set "CARD_NO_DEMO=1"
-
-:check_driver
-"%phpExe%" -r "exit(PHP_VERSION_ID >= 80200 && extension_loaded('%dbDriver%') && extension_loaded('mbstring') ? 0 : 1);"
+"%phpExe%" -r "exit(PHP_VERSION_ID >= 80200 && extension_loaded('pdo_mysql') && extension_loaded('mbstring') ? 0 : 1);"
 if errorlevel 1 goto missing_php
-if "%dbDriver%"=="pdo_sqlite" goto serve
-"%phpExe%" -r "try { require 'xkt-data/db.php'; CardDb::connectMysql(require 'xkt-data/mysql.local.php'); } catch (Throwable $e) { exit(1); }"
+"%phpExe%" -r "try { require 'xkt-data/db.php'; $db = new CardDb(require 'xkt-data/mysql.local.php'); $db->initialize(false, getenv('CARD_ADMIN_PASSWORD') ?: null); } catch (Throwable $e) { exit(1); }"
 if errorlevel 1 goto mysql_unavailable
 
 :serve
-echo Database driver: %dbDriver%
+echo Database: MySQL
 echo Student: http://127.0.0.1:8081/
 echo Admin:   http://127.0.0.1:8081/admin/
 echo Keep this window open. Close it to stop the server.
@@ -50,12 +35,16 @@ exit /b 0
 echo Place start.bat beside the xkt and xkt-data folders.
 goto failed
 
+:missing_mysql_config
+echo Create xkt-data/mysql.local.php with the MySQL settings described in README.md.
+goto failed
+
 :mysql_unavailable
-echo Cannot connect to MySQL. Start your MySQL service and check xkt-data/mysql.local.php.
+echo Cannot initialize MySQL. Check the MySQL service and configuration, and import the schema for a new database.
 goto failed
 
 :missing_php
-echo Use the Windows portable ZIP or install PHP 8.2+ with mbstring and the selected PDO driver.
+echo PHP 8.2+ with pdo_mysql and mbstring is required.
 
 :failed
 pause

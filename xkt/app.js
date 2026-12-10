@@ -3,8 +3,17 @@
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
 const toasts = document.querySelector('#toasts');
-const routes = new Set(['home', 'apply', 'applications', 'messages', 'admin']);
+const supportPopup = document.createElement('dialog');
+supportPopup.id = 'support-popup';
+supportPopup.className = 'support-popup';
+supportPopup.setAttribute('aria-labelledby', 'support-popup-title');
+document.body.append(supportPopup);
+const pageTitles = {home:'补办首页', apply:'提交申请', applications:'我的申请', messages:'消息通知',
+  support:'在线客服', admin:'审核工作台', 'admin-support':'客服会话'};
+const routes = new Set(Object.keys(pageTitles));
+const isAdminPage = current => current === 'admin' || current === 'admin-support';
 const marks = {
+  headset:'<path d="M3 14v-2a9 9 0 1 1 18 0v2m0 3a4 4 0 0 1-4 4h-3"/><rect x="3" y="12" width="4" height="6" rx="2"/><rect x="17" y="12" width="4" height="6" rx="2"/>',
   card:'<rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M2.5 10h19m-14 5h4m3 0h1"/>',
   grid:'<rect x="3" y="3" width="7" height="7" rx="1.3"/><rect x="14" y="3" width="7" height="7" rx="1.3"/><rect x="3" y="14" width="7" height="7" rx="1.3"/><rect x="14" y="14" width="7" height="7" rx="1.3"/>',
   file:'<path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10zM13 3v5a2 2 0 0 0 2 2h5M8 14h8m-8 3h6"/>',
@@ -51,7 +60,10 @@ function applicationReason(a) {
 const reasonLabel = {lost:'饭卡遗失', damaged:'饭卡损坏', other:'其他原因'};
 const dateCN = new Intl.DateTimeFormat('zh-CN', {timeZone:'Asia/Shanghai', month:'long', day:'numeric', weekday:'long'});
 const localMinute = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hourCycle:'h23'});
-const initialPath = location.pathname === '/admin' || location.pathname === '/admin/' ? 'admin' : 'home';
+const demoSite = location.pathname.startsWith('/demo/');
+const studentExamples = {className:'如：计算机223', name:'如：张晓雨', studentNo:'如：225609309'};
+const singleApplicationRule = '同一时间只能办理一份申请。';
+const initialPath = /\/admin\/?$/.test(location.pathname) ? 'admin' : 'home';
 let user = null;
 let demo = false;
 let dashboard = {applications:[], notifications:[], unread:0};
@@ -101,7 +113,7 @@ async function request(path, body) {
   const params = new URLSearchParams(query);
   params.set('route', endpoint);
   let res;
-  try { res = await fetch(`/api.php?${params}`, options); }
+  try { res = await fetch(`${demoSite ? '/demo' : ''}/api.php?${params}`, options); }
   catch { throw new Error('无法连接服务，请检查平台是否正在运行。'); }
   let data;
   try { data = await res.json(); } catch { throw new Error('服务返回的数据无法读取，请刷新后重试。'); }
@@ -124,39 +136,60 @@ dialog.addEventListener('click', e => { if (e.target === dialog) { const r = dia
 function modalHead(title, sub, kind = 'card') {
   return `<header class="modal-header"><span class="tile-icon sage">${icon(kind, 22)}</span><div><h2 id="dialog-title">${h(title)}</h2>${sub ? `<p>${h(sub)}</p>` : ''}</div><button type="button" class="icon-btn modal-x" data-act="close" aria-label="关闭">${icon('close', 20)}</button></header>`;
 }
-function adminLogin() {
-  modal(`${modalHead('管理员登录', '进入饭卡补办管理后台', 'shield')}
-    <form class="modal-body stack" id="login-form">
-      <label class="field"><span>管理员账号</span><input name="username" autocomplete="username" maxlength="60" placeholder="请输入管理员账号" required autofocus></label>
-      <label class="field"><span>密码</span><div class="password"><input name="password" type="password" autocomplete="current-password" placeholder="请输入密码" maxlength="128" required><button type="button" class="icon-btn" data-act="password" aria-label="显示密码" aria-pressed="false">${icon('eye', 18)}</button></div></label>
+function accountLogin(role) {
+  const admin = role === 'admin';
+  const title = admin ? '管理员登录' : '学生登录';
+  modal(`${modalHead(title, admin ? '进入饭卡补办管理后台' : '使用联院学号进入学生服务', 'shield')}
+    <form class="modal-body stack" id="login-form" data-role="${role}">
+      <label class="field"><span>${admin ? '管理员账号' : '联院学号'}</span><input name="username" autocomplete="username" maxlength="64" autocapitalize="off" required autofocus></label>
+      <label class="field"><span>密码</span><div class="password"><input name="password" type="password" autocomplete="current-password" maxlength="128" required><button type="button" class="icon-btn" data-act="password" aria-label="显示密码" aria-pressed="false">${icon('eye', 18)}</button></div></label>
       <p class="form-error" role="alert" hidden></p>
-      <button class="btn primary" type="submit">登录管理后台 ${icon('arrow', 17)}</button>
-      ${demo ? `<button class="btn secondary" type="button" data-act="fill-demo">填入管理员演示账号</button>` : ''}
+      <button class="btn primary" type="submit">${title} ${icon('arrow', 17)}</button>
+      ${demoSite ? `<button class="btn secondary" type="button" data-act="fill-demo">填入${admin ? '管理员' : '学生'}演示账号</button>` : ''}
+      ${admin ? '' : '<button type="button" class="btn secondary" data-act="open-register">注册学生账号</button>'}
+    </form>`);
+}
+function openRegistration() {
+  const note = demoSite ? '演示环境，请填写虚构的学号和姓名。' : '使用真实联院学号注册，以便窗口核验。';
+  modal(`${modalHead('学生注册', note, 'edit')}
+    <form class="modal-body stack" id="register-form">
+      <div class="field"><label for="register-student-no">联院学号</label><input id="register-student-no" name="student_no" autocomplete="username" minlength="4" maxlength="32" pattern="[A-Za-z0-9]{4,32}" autocapitalize="off" spellcheck="false" placeholder="${studentExamples.studentNo}" aria-describedby="student-no-format" required autofocus><small id="student-no-format">仅限 4 至 32 位英文字母或数字。</small></div>
+      <label class="field"><span>姓名</span><input name="name" autocomplete="name" maxlength="120" placeholder="${studentExamples.name}" required></label>
+      <label class="field"><span>班级</span><input name="class_name" maxlength="100" placeholder="${studentExamples.className}" required></label>
+      <label class="field"><span>设置密码</span><input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="至少 8 个字符" required></label>
+      <label class="field"><span>确认密码</span><input name="confirm_password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="operation-actions"><button type="button" class="btn secondary" data-act="open-student-login">已有账号，去登录</button><button class="btn primary" type="submit">注册并登录 ${icon('arrow', 16)}</button></div>
     </form>`);
 }
 function navItem(name, text, glyph, active, count = 0) {
   return `<a class="nav-item ${active ? 'active' : ''}" href="#${name}" ${active ? 'aria-current="page"' : ''}>${icon(glyph, 20)}<span>${text}</span>${count ? `<b class="nav-badge">${count > 99 ? '99+' : count}</b>` : ''}</a>`;
 }
 function layout(content, current) {
-  const inAdmin = current === 'admin';
+  const inAdmin = isAdminPage(current);
   const who = user ? `${h(user.name)}` : '';
-  const title = {home:'补办首页', apply:'提交申请', applications:'我的申请', messages:'消息通知', admin:'审核工作台'}[current];
-  return `<div class="shell${inAdmin ? ' is-admin' : ''}">
+  const title = pageTitles[current];
+  const showSupportEntry = !inAdmin && current !== 'support';
+  return `<div class="shell${inAdmin ? ' is-admin' : ''}${showSupportEntry ? ' has-support-entry' : ''}">
     <aside class="sidebar" aria-label="站点导航">
       <a class="brand" href="#${inAdmin && user?.role === 'admin' ? 'admin' : 'home'}"><img src="/school-logo.png" alt="校徽" class="brand-logo" width="40" height="40"><span><strong>饭卡通</strong><small>${inAdmin ? '饭卡补办管理后台' : '校园饭卡补办平台'}</small></span></a>
       <div class="sidebar-main"><p class="side-label">${inAdmin ? '管理工具' : '服务导航'}</p>
-      <nav class="nav-items" aria-label="${inAdmin ? '管理工具' : '学生服务'}">${inAdmin ? navItem('admin', '审核工作台', 'grid', true) : [navItem('home','补办首页','grid',current==='home'),navItem('apply','提交申请','edit',current==='apply'),navItem('applications','我的申请','file',current==='applications'),navItem('messages','消息通知','bell',current==='messages',dashboard.unread)].join('')}</nav></div>
+      <nav class="nav-items" aria-label="${inAdmin ? '管理工具' : '学生服务'}">${inAdmin ? [
+        navItem('admin', '审核工作台', 'grid', current==='admin'),
+        navItem('admin-support', '客服会话', 'inbox', current==='admin-support')
+      ].join('') : [navItem('home','补办首页','grid',current==='home'),navItem('apply','提交申请','edit',current==='apply'),navItem('applications','我的申请','file',current==='applications'),navItem('messages','消息通知','bell',current==='messages',dashboard.unread)].join('')}</nav></div>
       <div class="sidebar-bottom"><a class="admin-link" href="#${inAdmin ? 'home' : 'admin'}">${icon(inAdmin ? 'back' : 'shield', 18)}<span>${inAdmin ? '返回学生端' : '管理后台'}</span>${icon('chev',14)}</a></div>
     </aside>
     <div class="workspace">
       <header class="topbar"><a class="mobile-switch" href="#${inAdmin ? 'home' : 'admin'}" aria-label="${inAdmin ? '返回学生端' : '管理后台'}">${icon(inAdmin ? 'back' : 'shield', 17)}<span>${inAdmin ? '学生端' : '后台'}</span></a><div class="breadcrumb"><strong>${current === 'home' ? '校园饭卡' : title}</strong></div><div class="top-actions">
         ${demo ? '<span class="demo-pill"><i></i>演示环境</span>' : ''}
-        ${user ? `${user.role === 'student' ? `<a class="icon-btn top-bell" href="#messages" aria-label="消息通知${dashboard.unread ? `，${dashboard.unread} 条未读` : ''}">${icon('bell', 20)}${dashboard.unread ? '<i></i>' : ''}</a>` : ''}<span class="divider"></span><div class="account"><div class="avatar">${h(user.name?.slice(0,1) || '用')}</div><div class="account-label"><strong>${who}</strong><small>${user.role === 'admin' ? '系统管理员' : user.username.startsWith('guest-') ? '申请查询' : '学生账号'}</small></div></div><button type="button" class="icon-btn logout" data-act="logout" aria-label="${user.role === 'admin' ? '退出登录' : '退出查询'}" title="${user.role === 'admin' ? '退出登录' : '退出查询'}">${icon('exit', 19)}</button>` : inAdmin ? `<button type="button" class="btn login-btn" data-act="open-login">${icon('shield',17)}<span>管理员登录</span></button>` : ''}
+        ${user ? `${user.role === 'student' ? `<a class="icon-btn top-bell" href="#messages" aria-label="消息通知${dashboard.unread ? `，${dashboard.unread} 条未读` : ''}">${icon('bell', 20)}${dashboard.unread ? '<i></i>' : ''}</a>` : ''}<span class="divider"></span><div class="account"><div class="avatar">${h(user.name?.slice(0,1) || '用')}</div><div class="account-label"><strong>${who}</strong><small>${user.role === 'admin' ? '系统管理员' : '学生账号'}</small></div></div><button type="button" class="icon-btn logout" data-act="logout" aria-label="退出登录" title="退出登录">${icon('exit', 19)}</button>` : inAdmin ? `<button type="button" class="btn login-btn" data-act="open-login">${icon('shield',17)}<span>管理员登录</span></button>` : '<button type="button" class="btn login-btn" data-act="open-student-login">学生登录</button>'}
       </div></header>
       <main class="content" id="main-content" tabindex="-1">${content}
         <footer class="footer"><span>校园饭卡在线补办平台</span><span>${demo ? '毕业设计演示 · 请勿填写真实个人信息' : '校园一卡通 · 补办服务'}</span></footer>
       </main>
     </div>
+    ${showSupportEntry ? `<button type="button" class="support-fab" data-act="support-toggle" aria-haspopup="dialog" aria-controls="support-popup" aria-expanded="${supportPopup.open}"><span class="tile-icon">${icon('headset',16)}</span><span>联系客服</span></button>` : ''}
   </div>`;
 }
 function heading(kicker, title, description, action = '') {
@@ -165,8 +198,13 @@ function heading(kicker, title, description, action = '') {
 function empty(glyph, title, text, action = '') {
   return `<div class="empty"><span class="tile-icon sage">${icon(glyph, 24)}</span><h3>${h(title)}</h3><p>${h(text)}</p>${action}</div>`;
 }
+function studentLoginPrompt() {
+  return `<section class="panel">${empty('shield','请先登录学生账号','登录后可提交补办申请、查询进度和查看通知。',
+    '<div class="operation-actions"><button type="button" class="btn primary" data-act="open-student-login">学生登录</button><button type="button" class="btn secondary" data-act="open-register">注册学生账号</button></div>')}</section>`;
+}
 function adminLoginPrompt() {
-  return `<section class="panel">${empty('shield', '请先登录管理后台', '仅授权管理员可查看和处理补办申请。', `<button class="btn primary" type="button" data-act="open-login">管理员登录 ${icon('arrow', 16)}</button>`)}</section>`;
+  return `<section class="panel">${empty('shield', '请先登录管理后台', '仅授权管理员可查看和处理补办申请。',
+    `<div class="operation-actions"><button class="btn primary" type="button" data-act="open-login">管理员登录 ${icon('arrow', 16)}</button>${demoSite ? '' : '<a class="btn secondary" href="/demo/admin/">体验管理员演示</a>'}</div>`)}</section>`;
 }
 function themePanel() {
   return `<section class="panel hearts-panel" aria-labelledby="hearts-title">
@@ -175,66 +213,215 @@ function themePanel() {
   </section>`;
 }
 function home() {
-  const active = user?.role === 'student' && !user.username.startsWith('guest-') ? dashboard.applications.find(isActive) : null;
+  const active = user?.role === 'student' ? dashboard.applications.find(isActive) : null;
   const flow = [
-    ['01','edit','线上提交','填写班级、姓名、联院学号和补办理由。','sage'],
+    ['01','edit','线上提交','学生登录后，核对账号资料并填写补办理由。','sage'],
     ['02','shield','后台审核','收到审核结果；未通过时可查看原因。','blue'],
     ['03','calendar','安排取卡','查阅时间和地点；赶不上可申请改期。','amber'],
     ['04','checkCircle','窗口领卡','现场核验交付后，可查回执并评价。','sage'],
   ];
   return `<div class="home-intro"><div><h1>${user?.role === 'student' ? `你好，${h(user.name)}` : '饭卡补办服务'}</h1><p>线上提交和审核，按通知到窗口领卡。</p></div><span class="date-tag">${h(dateCN.format(new Date()))}</span></div>
-    <section class="panel hero" aria-labelledby="hero-title"><div class="hero-copy"><div class="hero-tag"><img src="/school-logo.png" alt="" class="hero-emblem" width="22" height="22"> 张家港分院 · 饭卡补办</div><h2 id="hero-title">在线补办饭卡</h2><p>无需注册。填写班级、姓名、联院学号和补办理由即可提交。</p><a href="#${active ? 'applications' : 'apply'}" class="btn primary hero-btn">${active ? '查看我的补办进度' : '开始补办申请'} ${icon('chev',16)}</a></div><img src="/card-art.svg?v=blue1" alt="" class="hero-art" width="384" height="224" fetchpriority="high"></section>
+    <section class="panel hero" aria-labelledby="hero-title"><div class="hero-copy"><div class="hero-tag"><img src="/school-logo.png" alt="" class="hero-emblem" width="22" height="22"> 张家港分院 · 饭卡补办</div><h2 id="hero-title">在线补办饭卡</h2><p>用联院学号注册并登录后，即可申请补办、查看进度。</p><a href="#${active ? 'applications' : 'apply'}" class="btn primary hero-btn">${active ? '查看我的补办进度' : '开始补办申请'} ${icon('chev',16)}</a></div><img src="/card-art.svg?v=blue1" alt="" class="hero-art" width="384" height="224" fetchpriority="high"></section>
     ${active ? `<section class="panel active-strip"><span class="tile-icon ${active.overdue ? 'amber' : 'sage'}">${icon(active.status==='scheduled'?'calendar':'list',21)}</span><div><strong>${active.overdue ? '已错过取卡时间' : active.status==='scheduled' ? '取卡时间已安排' : '你有一份申请正在办理'}</strong><p>${active.overdue ? '仍需补办，可打开申请详情申请改期。' : active.status==='scheduled' ? `${stamp(active.pickup_at)} · ${h(active.pickup_location)}` : `申请编号 ${h(active.number)} · ${h(statusLabel[active.status])}`}</p></div><button class="btn secondary" data-act="detail" data-id="${h(active.id)}" type="button">查看详情 ${icon('chev',16)}</button></section>` : ''}
     <div class="home-grid"><section class="panel flow-panel" aria-labelledby="flow-title"><div class="section-head"><h2 id="flow-title">补办流程</h2><span class="section-meta">4 个步骤</span></div><ol class="flow-grid">${flow.map(([num,glyph,title,text,tone])=>`<li class="flow-step"><span class="tile-icon ${tone}">${icon(glyph,20)}</span><div><h3>${title}</h3><p>${text}</p></div><span class="step-num">${num}</span></li>`).join('')}</ol></section>
-    <div class="home-aside"><section class="panel shortcut-panel" aria-labelledby="shortcuts-title"><div class="section-head"><h2 id="shortcuts-title">服务入口</h2></div><a class="shortcut" href="#applications"><span class="tile-icon blue">${icon('file',18)}</span><span>查询补办进度</span>${icon('chev',15)}</a><a class="shortcut" href="#messages"><span class="tile-icon sage">${icon('bell',18)}</span><span>消息通知</span>${user?.role === 'student' && dashboard.unread ? `<b class="unread-counter">${dashboard.unread > 99 ? '99+' : dashboard.unread}</b>` : ''}${icon('chev',15)}</a></section>
-    <section class="tips-panel" aria-labelledby="tips-title"><h2 id="tips-title">办理须知</h2><p>同一时间只能办理一份申请。取卡时间和地点以站内通知为准，领卡时请出示学生证等有效证件。</p></section></div></div>
+    <div class="home-aside"><section class="panel shortcut-panel" aria-labelledby="shortcuts-title"><div class="section-head"><h2 id="shortcuts-title">服务入口</h2></div><a class="shortcut" href="#applications"><span class="tile-icon blue">${icon('file',18)}</span><span>查询补办进度</span>${icon('chev',15)}</a><a class="shortcut" href="#messages"><span class="tile-icon sage">${icon('bell',18)}</span><span>消息通知</span>${user?.role === 'student' && dashboard.unread ? `<b class="unread-counter">${dashboard.unread > 99 ? '99+' : dashboard.unread}</b>` : ''}${icon('chev',15)}</a>${demoSite ? '' : `<a class="shortcut" href="/demo/"><span class="tile-icon blue">${icon('grid',18)}</span><span>体验演示</span>${icon('chev',15)}</a>`}</section>
+    <section class="tips-panel" aria-labelledby="tips-title"><h2 id="tips-title">办理须知</h2><p>${singleApplicationRule}取卡时间和地点以站内通知为准，领卡时请出示学生证等有效证件。</p></section></div></div>
     ${themePanel()}`;
 }
 function applyView() {
-  const student = user?.role === 'student' && !user.username.startsWith('guest-') ? user : null;
-  const intro = heading('REPLACEMENT REQUEST', '申请补办饭卡', '无需注册或登录，填写以下四项即可提交。');
+  const student = user?.role === 'student' ? user : null;
+  const intro = heading('REPLACEMENT REQUEST', '申请补办饭卡', '登录后核对账号资料，填写补办理由即可提交。');
+  if (!student) return intro + studentLoginPrompt();
   return intro + `<div class="apply-grid"><section class="panel form-panel"><form id="apply-form">
     <div class="form-block stack">
-      <label class="field"><span>班级</span><input name="class_name" maxlength="100" value="${h(student?.class_name || '')}" required></label>
-      <label class="field"><span>姓名</span><input name="name" maxlength="120" autocomplete="name" value="${h(student?.name || '')}" required></label>
-      <label class="field"><span>联院学号</span><input name="student_no" type="text" maxlength="64" autocapitalize="off" spellcheck="false" value="${h(student?.username || '')}" required></label>
-      <label class="field"><span>补办理由</span><textarea name="description" rows="4" maxlength="500" placeholder="例如：饭卡在食堂遗失，需要补办。" required></textarea></label>
+      <label class="field"><span>班级</span><input readonly value="${h(student.class_name)}" placeholder="${studentExamples.className}"></label>
+      <label class="field"><span>姓名</span><input readonly value="${h(student.name)}" placeholder="${studentExamples.name}"></label>
+      <label class="field"><span>联院学号</span><input readonly value="${h(student.username)}" placeholder="${studentExamples.studentNo}"></label>
+      <div class="field"><label for="apply-description">补办理由</label><textarea id="apply-description" name="description" rows="4" data-character-limit="500" aria-describedby="apply-description-count" placeholder="例如：饭卡在食堂遗失，需要补办。" required></textarea><small class="character-count" id="apply-description-count">0 / 500</small></div>
       <p class="form-error" role="alert" hidden></p></div>
       <div class="form-footer"><a class="btn secondary" href="#home">返回首页</a><button class="btn primary" type="submit">提交申请 ${icon('arrow',17)}</button></div>
-    </form></section><aside class="panel apply-help"><span class="tile-icon sage">${icon('info',22)}</span><h2>如何查看进度？</h2><p>在「我的申请」输入联院学号即可查进度。查看取卡时间、地点或申请改期时，请使用提交成功后收到的专属查询码。</p><a href="#applications" class="text-link">我的申请 ${icon('arrow',16)}</a></aside></div>`;
+    </form></section><aside class="panel apply-help"><span class="tile-icon sage">${icon('info',22)}</span><h2>如何查看进度？</h2><p>提交后在「我的申请」查看审核结果、取卡安排或申请改期。</p><a href="#applications" class="text-link">我的申请 ${icon('arrow',16)}</a><p class="apply-rule">${singleApplicationRule}</p></aside></div>`;
 }
-function progressForm() {
-  return `<section class="panel form-panel"><form id="progress-form" class="form-block stack">
-    <label class="field"><span>联院学号</span><input name="student_no" type="text" required maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入申请时填写的联院学号"></label>
-    <p class="form-error" role="alert" hidden></p><div><button class="btn primary" type="submit">查询进度</button></div>
-    <div role="status" aria-live="polite" class="progress-result"></div>
-  </form></section>`;
-}
-function receiptForm(destination) {
-  return `<section class="panel form-panel"><form id="receipt-form" data-next="${destination}" class="form-block stack">
-    <label class="field"><span>申请查询码</span><input name="code" maxlength="32" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入提交成功时显示的 32 位查询码"></label>
-    <p class="form-error" role="alert" hidden></p><div><button class="btn primary" type="submit">查询申请</button></div>
-    <a class="text-link" href="#apply">首次办理？去提交申请</a></form></section>`;
-}
-function showReceipt(result) {
-  modal(`${modalHead('申请已提交', '请保存以下信息', 'checkCircle')}<div class="modal-body stack">
-    <p>申请编号 <strong class="mono">${h(result.number)}</strong></p>
-    <label class="field"><span>专属查询码</span><input readonly class="mono" value="${h(result.receipt)}"></label>
-    <p>查进度只需联院学号。请另外保存查询码，查看取卡详情、撤回或改期时会用到。</p>
-    ${user?.role === 'admin' ? '<button class="btn secondary" type="button" data-act="close">完成</button>' : `<form id="receipt-form" data-next="applications" class="stack"><input type="hidden" name="code" value="${h(result.receipt)}"><p class="form-error" role="alert" hidden></p><button class="btn primary" type="submit">我已保存，查看详情</button></form>`}</div>`);
+function legacyClaimForm() {
+  return `<details class="receipt-switch"><summary>用旧查询码关联以前的申请</summary>
+    <form id="claim-form" class="form-block stack">
+      <label class="field"><span>旧查询码</span><input name="code" type="text" required minlength="32" maxlength="32" pattern="[0-9a-fA-F]{32}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入旧申请的 32 位查询码"></label>
+      <p class="form-error" role="alert" hidden></p>
+      <div><button class="btn primary" type="submit">关联旧申请</button></div>
+    </form></details>`;
 }
 function applicationsView() {
-  const top = heading('MY APPLICATIONS','我的申请',user?.role === 'student' ? '查看历次补办记录、审核进度与取卡安排。' : '输入联院学号，即可查看最近一份补办申请的状态。', user?.role==='student' ? `<a class="btn primary" href="#apply">${icon('edit',18)} 提交申请</a>` : '');
-  if (user?.role !== 'student') return top + progressForm() + '<details class="receipt-switch"><summary>用查询码查看申请详情或办理改期</summary>'+receiptForm('applications')+'</details>';
-  const lookup = '<details class="receipt-switch"><summary>用联院学号查进度</summary>'+progressForm()+'</details>';
-  if (!dashboard.applications.length) return top + lookup + `<section class="panel">${empty('file','还没有补办记录','提交后，可在此查看审核与取卡进度。','<a href="#apply" class="btn primary">开始补办</a>')}</section>`;
-  return top + lookup + (user.username.startsWith('guest-') ? '<details class="receipt-switch"><summary>查询另一份申请</summary>'+receiptForm('applications')+'</details>' : '') + `<section class="applications-list" aria-label="补办记录">${dashboard.applications.map(a=>`<article class="panel application-card"><div class="application-main"><span class="tile-icon sage">${icon('card',23)}</span><div><h2>${h(a.phone ? (reasonLabel[a.reason] || '饭卡补办') : '饭卡补办')}</h2><p class="mono">${h(a.number)}</p></div>${statusMark(currentStatus(a))}</div><div class="application-other"><div><small>提交时间</small><strong>${stamp(a.created_at)}</strong></div>${a.pickup_at ? `<div><small>取卡时间</small><strong>${stamp(a.pickup_at)}</strong></div>` : ''}<button class="btn secondary" type="button" data-act="detail" data-id="${h(a.id)}">查看详情 ${icon('chev',16)}</button></div></article>`).join('')}</section>`;
+  const top = heading('MY APPLICATIONS','我的申请','查看本账号的历次补办记录、审核进度与取卡安排。', user?.role==='student' ? `<a class="btn primary" href="#apply">${icon('edit',18)} 提交申请</a>` : '');
+  if (user?.role !== 'student') return top + studentLoginPrompt();
+  const claim = legacyClaimForm();
+  if (!dashboard.applications.length) return top + claim + `<section class="panel">${empty('file','还没有补办记录','提交后，可在此查看审核与取卡进度。','<a href="#apply" class="btn primary">开始补办</a>')}</section>`;
+  return top + claim + `<section class="applications-list" aria-label="补办记录">${dashboard.applications.map(a=>`<article class="panel application-card"><div class="application-main"><span class="tile-icon sage">${icon('card',23)}</span><div><h2>${h(a.phone ? (reasonLabel[a.reason] || '饭卡补办') : '饭卡补办')}</h2><p class="mono">${h(a.number)}</p></div>${statusMark(currentStatus(a))}</div><div class="application-other"><div><small>提交时间</small><strong>${stamp(a.created_at)}</strong></div>${a.pickup_at ? `<div><small>取卡时间</small><strong>${stamp(a.pickup_at)}</strong></div>` : ''}<button class="btn secondary" type="button" data-act="detail" data-id="${h(a.id)}">查看详情 ${icon('chev',16)}</button></div></article>`).join('')}</section>`;
 }
 function messagesView() {
   const top = heading('NOTIFICATIONS','消息通知', user?.role === 'student' ? (dashboard.unread ? `有 ${dashboard.unread} 条未读消息。审核结果、预约和改期会在这里通知。` : '审核结果、取卡安排和改期消息都会发送到这里。') : '接收审核结果、取卡安排和改期消息。', user?.role === 'student' ? `<button type="button" class="btn secondary" data-act="read-all" ${dashboard.unread ? '' : 'disabled'}>${icon('check',18)} 全部标为已读</button>` : '');
-  if (user?.role !== 'student') return top + receiptForm('messages');
+  if (user?.role !== 'student') return top + studentLoginPrompt();
   return top + `<section class="panel messages-panel" aria-label="通知列表">${dashboard.notifications.length ? dashboard.notifications.map(n=>`<article class="message-row ${n.read_at ? '' : 'unread'}"><span class="tile-icon ${n.read_at ? 'muted' : 'sage'}">${icon('bell',20)}</span><div class="message-copy"><h2>${h(n.title)}${n.read_at ? '' : '<span class="sr-only">（未读）</span>'}</h2><p>${h(n.body)}</p></div><div class="message-meta"><time datetime="${h(n.created_at)}" title="${stamp(n.created_at)}">${n.created_at ? stamp(n.created_at).slice(5) : '—'}</time>${n.application_id ? `<button type="button" class="btn secondary small message-action" data-act="detail" data-id="${h(n.application_id)}" data-message="${h(n.id)}"><span>查看申请</span>${icon('chev',15)}</button>` : n.read_at ? '' : `<button type="button" class="btn secondary small message-action" data-act="read-one" data-id="${h(n.id)}"><span>标为已读</span>${icon('chev',15)}</button>`}</div></article>`).join('') : empty('inbox','暂无消息','有新的办理结果时，消息会出现在这里。')}</section>`;
 }
+const support = {selected:null, inboxPage:1, reading:false, generation:0};
+
+function supportComposer(label, placeholder, compact) {
+  const id = compact ? 'support-popup-send' : 'support-send';
+  return `<form id="${id}" class="support-compose">
+    <div class="field"><label for="${id}-body">${label}</label><textarea id="${id}-body" name="body" rows="2" data-character-limit="1000" aria-describedby="${id}-count" placeholder="${placeholder}" required disabled></textarea><small class="character-count" id="${id}-count">0 / 1000</small></div>
+    <p class="form-error" role="alert" hidden></p>
+    <div class="support-actions"><span>请勿发送身份证号、密码或完整查询码。</span>
+      <button type="submit" class="btn primary" disabled>发送${icon('arrow',16)}</button></div>
+  </form>`;
+}
+function supportThread(admin, compact = false) {
+  const heading = `<h2 class="support-thread-title"${compact ? ' id="support-popup-title"' : ''}>${admin ? '访客会话' : '饭卡补办客服'}</h2>`;
+  const actions = compact
+    ? `<div class="support-popup-actions"><button type="button" class="icon-btn" data-act="support-refresh" title="刷新" aria-label="刷新聊天记录">${icon('refresh',17)}</button><button type="button" class="icon-btn" data-act="support-close" aria-label="关闭客服窗口" autofocus>${icon('close',19)}</button></div>`
+    : '<button type="button" class="btn secondary small" data-act="support-refresh">刷新</button>';
+  return `<section class="panel support-thread" aria-label="客服对话">
+    <div class="support-thread-head">${compact ? `<span class="tile-icon">${icon('headset',18)}</span>` : ''}<div class="support-heading">${heading}${admin ? '' : '<p class="support-mode" role="status" hidden></p>'}</div>${actions}</div>
+    <p class="support-state" role="status">正在连接…</p>
+    <div class="support-history" role="log" aria-label="聊天记录"></div>
+    ${admin ? '' : '<div class="support-tools" hidden><div class="support-quick" aria-label="常见问题"></div><button type="button" class="btn secondary small support-handoff" data-act="support-transfer">转人工</button></div>'}
+    ${supportComposer(admin ? '回复内容' : '咨询内容', admin ? '输入要发送给访客的回复' : compact ? '输入关于饭卡补办的问题' : '例如：安排的取卡时间和课程冲突，怎么改期？', compact)}
+  </section>`;
+}
+function activeSupportThread(current = page()) {
+  if (current === 'support' || current === 'admin-support') return app.querySelector('.support-thread');
+  return supportPopup.open && !isAdminPage(current) ? supportPopup.querySelector('.support-thread') : null;
+}
+function fitSupportPopup() {
+  if (!supportPopup.open || !window.visualViewport) return;
+  const viewport = window.visualViewport;
+  const covered = Math.max(0, document.documentElement.clientHeight - viewport.height - viewport.offsetTop);
+  supportPopup.style.setProperty('--support-visible-height', `${viewport.height}px`);
+  supportPopup.style.setProperty('--support-keyboard-gap', `${covered}px`);
+  supportPopup.classList.toggle('keyboard-visible', covered > 120);
+}
+function closeSupportPopup(restoreFocus = true) {
+  if (!supportPopup.open) return;
+  supportPopup.close();
+  resetSupportRead();
+  const trigger = app.querySelector('[data-act="support-toggle"]');
+  trigger?.setAttribute('aria-expanded','false');
+  if (restoreFocus) trigger?.focus({preventScroll:true});
+}
+function openSupportPopup(trigger) {
+  if (!supportPopup.firstElementChild) supportPopup.innerHTML = supportThread(false, true);
+  supportPopup.show();
+  trigger.setAttribute('aria-expanded','true');
+  fitSupportPopup();
+  resetSupportRead();
+  loadSupport();
+}
+function supportView() {
+  return heading('学生服务','在线客服','常见问题由机器人先回答，复杂问题可以转人工。使用同一浏览器回来即可继续查看回复。') + supportThread(false);
+}
+function adminSupportView() {
+  const top = heading('管理后台','客服会话','学生留言会出现在这里，待回复的会话排在前面。');
+  if (user?.role !== 'admin') return top + adminLoginPrompt();
+  return top + `<div class="support-desk">
+    <section class="panel support-inbox" aria-label="会话列表">
+      <div class="support-thread-head"><h2>访客会话</h2></div>
+      <div id="support-inbox-list"></div>
+      <div class="support-pages"><button type="button" class="btn secondary small" data-act="support-page" data-id="-1" disabled>上一页</button>
+        <span id="support-page-number">第 1 页</span>
+        <button type="button" class="btn secondary small" data-act="support-page" data-id="1" disabled>下一页</button></div>
+    </section>${supportThread(true)}</div>`;
+}
+
+function updateSupportMode(root, data) {
+  const mode = root.querySelector('.support-mode');
+  const labels = {bot:'机器人客服', waiting:'已转人工，等待回复', human:'人工客服'};
+  const label = labels[data.mode] || '人工客服';
+  if (mode.textContent !== label) mode.textContent = label;
+  mode.hidden = false;
+  const tools = root.querySelector('.support-tools');
+  tools.hidden = data.mode !== 'bot';
+  if (tools.hidden) return;
+  const quick = tools.querySelector('.support-quick');
+  const questions = (data.questions || []).map(question =>
+    `<button type="button" class="support-chip" data-act="support-question" data-question="${h(question)}">${h(question)}</button>`).join('');
+  if (quick.dataset.questions !== questions) {
+    quick.innerHTML = questions;
+    quick.dataset.questions = questions;
+  }
+}
+function drawSupportHistory(root, data, admin) {
+  if (!admin) updateSupportMode(root, data);
+  const log = root.querySelector('.support-history');
+  const records = data.messages;
+  const key = `${admin ? support.selected : 'visitor'}:${records.at(-1)?.id ?? ''}`;
+  if (log.dataset.key === key) return;
+  const moved = log.dataset.chat !== String(support.selected);
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+  const position = log.scrollTop;
+  log.dataset.key = key;
+  log.dataset.chat = String(support.selected);
+  const earlier = data.has_older ? '<p class="support-empty">当前显示最近 100 条消息。</p>' : '';
+  log.innerHTML = records.length ? earlier + records.map(record => {
+    const staff = record.sender === 'staff';
+    const bot = record.sender === 'bot';
+    const mine = admin ? staff : !staff && !bot;
+    const sender = bot ? '机器人' : staff ? '客服' : admin ? '访客' : '我';
+    return `<article class="chat-message${mine ? ' mine' : ''}${bot ? ' bot' : ''}"><div><strong>${sender}</strong><time datetime="${h(record.created_at.replace(' ', 'T'))}">${stamp(record.created_at)}</time></div><p>${h(record.body)}</p></article>`;
+  }).join('') : root.closest('.support-popup')
+    ? '<p class="support-welcome">你好，我可以回答补办、查进度和改期等常见问题。需要进一步帮助时，可以点「转人工」。</p>'
+    : `<p class="support-empty">${admin ? '请从列表选择一条会话。' : '可以先选一个常见问题，也可以直接输入你的问题。'}</p>`;
+  log.scrollTop = moved || atBottom ? log.scrollHeight : position;
+}
+
+async function loadSupport() {
+  const current = page();
+  const admin = current === 'admin-support';
+  const root = activeSupportThread(current);
+  if (!root || (admin && user?.role !== 'admin')) return;
+  if (support.reading) return;
+  support.reading = true;
+  const generation = support.generation;
+  const active = () => activeSupportThread() === root && support.generation === generation;
+  const state = root.querySelector('.support-state');
+  const form = root.querySelector('.support-compose');
+  try {
+    if (admin) {
+      const {conversations, has_next} = await request(`/api/admin/support?page=${support.inboxPage}`);
+      if (!active()) return;
+      const list = document.querySelector('#support-inbox-list');
+      const content = conversations.map(chat => `<button type="button" class="support-chat-list-item" data-act="support-select" data-id="${h(chat.id)}" aria-pressed="${String(chat.id) === support.selected}"><span><strong>访客 ${h(chat.id)}</strong><small>${Number(chat.awaiting_reply) ? '待回复' : '已回复'}</small></span><p>${h(chat.preview)}</p><time>${stamp(chat.updated_at)}</time></button>`).join('') || '<p class="support-empty">暂无访客留言。</p>';
+      // Avoid resetting keyboard focus and scroll when polling returns the same list.
+      if (list.dataset.rendered !== content) { list.innerHTML = content; list.dataset.rendered = content; }
+      document.querySelector('#support-page-number').textContent = `第 ${support.inboxPage} 页`;
+      document.querySelector('[data-act="support-page"][data-id="-1"]').disabled = support.inboxPage <= 1;
+      document.querySelector('[data-act="support-page"][data-id="1"]').disabled = !has_next;
+    }
+    const data = admin && !support.selected ? {messages:[],has_older:false}
+      : await request(admin ? `/api/admin/support/${support.selected}` : '/api/support');
+    if (!active()) return;
+    drawSupportHistory(root, data, admin);
+    root.querySelector('.support-thread-title').textContent = admin && support.selected ? `访客 ${support.selected}` : admin ? '会话详情' : '饭卡补办客服';
+    if (state.textContent) state.textContent = '';
+    if (!submitting) {
+      form.elements.body.disabled = admin && !support.selected;
+      form.querySelector('[type=submit]').disabled = admin && !support.selected;
+    }
+  } catch (err) {
+    if (!active()) return;
+    if (admin && [401,403].includes(err.status)) {
+      support.selected = null;
+      user = null;
+      render(current);
+      flash('请重新登录管理后台。', true);
+    } else state.textContent = err.message;
+  } finally {
+    if (support.generation === generation) support.reading = false;
+  }
+}
+
+function resetSupportRead() {
+  support.generation++;
+  support.reading = false;
+}
+
 function adminTask(a) {
   if (a.reschedule?.status === 'pending') return '处理改期';
   if (a.overdue) return '处理逾期';
@@ -310,9 +497,12 @@ function formError(form, message) {
   else if (message) flash(message, true);
 }
 function render(current) {
-  const views = {home, apply:applyView, applications:applicationsView, messages:messagesView, admin:adminView};
+  const views = {home, apply:applyView, applications:applicationsView, messages:messagesView, support:supportView, admin:adminView, 'admin-support':adminSupportView};
+  if (current === 'support' || isAdminPage(current)) closeSupportPopup(false);
   app.innerHTML = layout(views[current](), current);
-  document.title = `${{home:'补办首页',apply:'提交申请',applications:'我的申请',messages:'消息通知',admin:'审核工作台'}[current]} · 校园饭卡`;
+  document.title = `${pageTitles[current]} · 校园饭卡`;
+  if (!supportPopup.open) resetSupportRead();
+  if (current === 'support' || current === 'admin-support') loadSupport();
 }
 async function refresh({openGate = false, focus = false} = {}) {
   const current = page(), id = ++ticket;
@@ -324,7 +514,7 @@ async function refresh({openGate = false, focus = false} = {}) {
       const data = await request(`/api/admin/applications?${params}`);
       if (id !== ticket) return;
       board = data;
-    } else if (user?.role === 'student') {
+    } else if (user?.role === 'student' && !isAdminPage(current) && current !== 'support') {
       const data = await request('/api/student/dashboard');
       if (id !== ticket) return;
       dashboard = data;
@@ -336,16 +526,56 @@ async function refresh({openGate = false, focus = false} = {}) {
       dashboard = {applications:[],notifications:[],unread:0};
       board = {applications:[],counts:{}};
       closeModal();
-      flash(current === 'admin' ? '请重新登录管理后台。' : '查询已过期，可用联院学号查进度，或用查询码查看详情。', true);
+      flash(current === 'admin' ? '请重新登录管理后台。' : '学生登录已过期，请重新登录。', true);
     } else { flash(e.message, true); }
   }
   if (id !== ticket) return;
   render(current);
   if (focus) { document.querySelector('#main-content').focus({preventScroll:true}); window.scrollTo(0,0); }
-  if (openGate && current === 'admin' && user?.role !== 'admin') adminLogin();
+  if (openGate && isAdminPage(current) && user?.role !== 'admin') accountLogin('admin');
+}
+function updateCharacterCount(textarea) {
+  const limit = Number(textarea.dataset.characterLimit);
+  const count = Array.from(textarea.value).length;
+  const overLimit = count > limit;
+  const counter = textarea.parentElement.querySelector('.character-count');
+  counter.textContent = `${count} / ${limit}`;
+  counter.classList.toggle('over-limit', overLimit);
+  textarea.setCustomValidity(overLimit ? `内容不能超过 ${limit} 个字符。` : '');
 }
 function dataFrom(form) { return Object.fromEntries(new FormData(form)); }
 let submitting = false;
+async function updateSupportConversation(form, admin, endpoint, values, clearDraft) {
+  const root = form.closest('.support-thread');
+  resetSupportRead();
+  const data = await request(endpoint, values);
+  if (clearDraft && form.elements.body.value === values.body) {
+    form.reset();
+    updateCharacterCount(form.elements.body);
+  }
+  if (activeSupportThread() !== root) return;
+  resetSupportRead();
+  drawSupportHistory(root, data, admin);
+  const log = root.querySelector('.support-history');
+  log.scrollTop = log.scrollHeight;
+  if (admin) loadSupport();
+}
+async function supportControl(button, transfer) {
+  const form = button.closest('.support-thread').querySelector('.support-compose');
+  if (submitting || form.elements.body.disabled) return;
+  submitting = true;
+  button.disabled = true;
+  formError(form,'');
+  try {
+    await updateSupportConversation(form, false, transfer ? '/api/support/transfer' : '/api/support',
+      transfer ? {} : {body:button.dataset.question}, false);
+  } catch (err) {
+    formError(form, err.message);
+  } finally {
+    button.disabled = false;
+    submitting = false;
+  }
+}
 async function onSubmit(e) {
   const form = e.target;
   if (!(form instanceof HTMLFormElement)) return;
@@ -370,36 +600,45 @@ async function onSubmit(e) {
       return;
     }
     switch(form.id) {
-      case 'login-form': {
-        const data = await request('/api/login', {...values, username:values.username.trim(), role:'admin'});
+      case 'login-form': case 'register-form': {
+        const registering = form.id === 'register-form';
+        const role = registering ? 'student' : form.dataset.role;
+        let data;
+        if (registering) {
+          const {confirm_password, ...account} = values;
+          if (account.password !== confirm_password) {
+            formError(form,'两次输入的密码不一致。');
+            break;
+          }
+          data = await request('/api/register', account);
+        } else {
+          data = await request('/api/login', {...values, username:values.username.trim(), role});
+        }
         user = data.user;
         dashboard = {applications:[],notifications:[],unread:0};
         board = {applications:[],counts:{}};
         filters = {status:'',q:''};
-        closeModal(); flash('登录成功。');
-        route('admin');
+        closeModal(); flash(registering ? '注册成功，已登录。' : '登录成功。');
+        if (role === 'admin' && !isAdminPage(page())) route('admin');
+        else await refresh();
+        break;
+      }
+      case 'support-send': case 'support-popup-send': {
+        const admin = form.id === 'support-send' && page() === 'admin-support';
+        if (admin && !support.selected) break;
+        const endpoint = admin ? `/api/admin/support/${support.selected}` : '/api/support';
+        await updateSupportConversation(form, admin, endpoint, values, true);
         break;
       }
       case 'apply-form': {
-        const result = await request('/api/apply', values);
-        if (result.receipt) { form.reset(); showReceipt(result); break; }
+        await request('/api/apply', values);
         flash('申请已提交，可在「我的申请」查看进度。'); route('applications'); break;
       }
-      case 'progress-form': {
-        const number = values.student_no.trim();
-        const output = form.querySelector('.progress-result');
-        output.textContent = '';
-        const data = await request('/api/progress', {student_no:number});
-        if (form.elements.student_no.value.trim() === number) {
-          output.innerHTML = data.status ? '最近一份申请：' + statusMark(data.status) : '未找到该联院学号的申请，请核对学号。';
-        }
+      case 'claim-form': {
+        await request('/api/student/claim', {code:values.code.trim()});
+        flash('旧申请已关联到本账号。');
+        await refresh();
         break;
-      }
-      case 'receipt-form': {
-        const data = await request('/api/receipt', {code:values.code.trim()});
-        user = data.user;
-        dashboard = {applications:[], notifications:[], unread:0};
-        closeModal(); route(form.dataset.next); break;
       }
       case 'review-form': case 'schedule-form': case 'complete-form': {
         const op = form.id.split('-')[0];
@@ -426,11 +665,14 @@ async function onAction(e) {
   try {
     switch(act) {
       case 'close': closeModal(); break;
-      case 'open-login': adminLogin(); break;
+      case 'open-login': accountLogin('admin'); break;
+      case 'open-student-login': accountLogin('student'); break;
+      case 'open-register': openRegistration(); break;
       case 'fill-demo': {
         const form = btn.closest('form');
-        form.elements.username.value = 'admin';
-        form.elements.password.value = 'Admin123!';
+        const admin = form.dataset.role === 'admin';
+        form.elements.username.value = admin ? 'DemoAdmin' : '2024010101';
+        form.elements.password.value = admin ? 'FenDemoA1!' : 'FenDemoS1!';
         form.elements.password.focus(); formError(form,''); break;
       }
       case 'password': {
@@ -439,14 +681,14 @@ async function onAction(e) {
         btn.setAttribute('aria-pressed', String(show)); btn.setAttribute('aria-label', show ? '隐藏密码' : '显示密码'); break;
       }
       case 'logout': {
-        const exitingAdmin = user?.role === 'admin';
         await request('/api/logout',{}); user = null;
         dashboard = {applications:[],notifications:[],unread:0}; board = {applications:[],counts:{}};
         filters = {status:'',q:''};
-        flash(exitingAdmin ? '已退出登录。' : '已退出查询。'); if (page() === 'admin') await refresh(); else route('home'); break;
+        support.selected = null; support.inboxPage = 1;
+        flash('已退出登录。'); if (isAdminPage(page())) await refresh(); else route('home'); break;
       }
       case 'detail': {
-        if (!user) { if (page() === 'admin') adminLogin(); else route('applications'); break; }
+        if (!user) { accountLogin(isAdminPage(page()) ? 'admin' : 'student'); break; }
         btn.disabled = true;
         const {application} = await request(`/api/${user.role}/applications/${id}`);
         detailView(application);
@@ -454,6 +696,39 @@ async function onAction(e) {
         break;
       }
       case 'read-all': case 'read-one': btn.disabled = true; await request('/api/student/notifications/read', id ? {id:Number(id)} : {}); await refresh(); break;
+      case 'support-toggle':
+        if (supportPopup.open) closeSupportPopup();
+        else openSupportPopup(btn);
+        break;
+      case 'support-close': closeSupportPopup(); break;
+      case 'support-question': await supportControl(btn, false); break;
+      case 'support-transfer': await supportControl(btn, true); break;
+      case 'support-refresh': await loadSupport(); break;
+      case 'support-select': {
+        if (submitting || id === support.selected) break;
+        const form = document.querySelector('#support-send');
+        if (form.elements.body.value.trim() && !window.confirm('切换会话会清除尚未发送的回复，继续切换吗？')) break;
+        form.reset();
+        updateCharacterCount(form.elements.body);
+        formError(form,'');
+        form.elements.body.disabled = true;
+        form.querySelector('[type=submit]').disabled = true;
+        const thread = form.closest('.support-thread');
+        const history = thread.querySelector('.support-history');
+        history.textContent = '';
+        delete history.dataset.key;
+        thread.querySelector('.support-state').textContent = '正在加载会话…';
+        support.selected = id;
+        resetSupportRead();
+        await loadSupport();
+        form.elements.body.focus();
+        break;
+      }
+      case 'support-page':
+        support.inboxPage += Number(id);
+        resetSupportRead();
+        await loadSupport();
+        break;
       case 'filter': filters.status = status; await refresh(); break;
       case 'clear-search': filters.q = ''; await refresh(); break;
       case 'refresh': await refresh(); break;
@@ -467,21 +742,30 @@ async function onAction(e) {
   } catch (err) { flash(err.message, true); }
   finally { if (['detail','read-all','read-one'].includes(act) && btn.isConnected) btn.disabled = false; }
 }
-app.addEventListener('input', e => {
-  const form = e.target.form;
-  if (form?.id === 'progress-form') {
-    form.querySelector('.progress-result').textContent = '';
-    formError(form, '');
+document.addEventListener('input', e => {
+  if (e.target instanceof HTMLTextAreaElement && e.target.hasAttribute('data-character-limit')) {
+    updateCharacterCount(e.target);
   }
 });
 app.addEventListener('submit', onSubmit);
 dialog.addEventListener('submit', onSubmit);
 app.addEventListener('click', onAction);
 dialog.addEventListener('click', onAction);
+supportPopup.addEventListener('submit', onSubmit);
+supportPopup.addEventListener('click', onAction);
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && supportPopup.open && !dialog.open && !e.defaultPrevented) {
+    e.preventDefault();
+    closeSupportPopup();
+  }
+});
+window.visualViewport?.addEventListener('resize', fitSupportPopup);
+window.visualViewport?.addEventListener('scroll', fitSupportPopup);
 document.querySelector('.skip-link').addEventListener('click', e => { const main = document.querySelector('#main-content'); if (main) { e.preventDefault(); main.focus(); } });
 window.addEventListener('hashchange', () => { closeModal(); refresh({openGate:true, focus:true}); });
-window.addEventListener('focus', () => { if (user?.role==='student' && !dialog.open && ['home','applications','messages'].includes(page())) refresh(); });
-setInterval(() => { if (user?.role==='student' && !document.hidden && !dialog.open && ['home','messages'].includes(page()) && !app.contains(document.activeElement)) refresh(); }, 30000);
+window.addEventListener('focus', () => { if (user?.role==='student' && !dialog.open && !supportPopup.open && ['home','applications','messages'].includes(page())) refresh(); });
+setInterval(() => { if (user?.role==='student' && !document.hidden && !dialog.open && !supportPopup.open && ['home','messages'].includes(page()) && !app.contains(document.activeElement)) refresh(); }, 30000);
+setInterval(() => { if (!document.hidden && !submitting) loadSupport(); }, 6000);
 async function start() {
   try {
     const session = await request('/api/session'); user = session.user; demo = session.demo === true;

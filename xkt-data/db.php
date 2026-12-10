@@ -16,7 +16,6 @@ class CardError extends RuntimeException
 final class CardDb
 {
     private const STATES = ['pending', 'approved', 'rejected', 'scheduled', 'completed', 'withdrawn', 'closed'];
-    private const SCHEMA_VERSION = 3;
     private const RESCHEDULE_PENDING_SQL = "EXISTS (SELECT 1 FROM reschedule_requests
         WHERE application_id = applications.id AND status = 'pending')";
     private const FEEDBACK_PENDING_SQL = 'EXISTS (SELECT 1 FROM application_feedback
@@ -30,22 +29,10 @@ final class CardDb
     private const BUSY_TIMEOUT = 8;
 
     private PDO $pdo;
-    private bool $mysql;
 
-    public function __construct(string|array $storage)
+    public function __construct(array $config)
     {
-        $this->mysql = is_array($storage);
-        if ($this->mysql) {
-            $this->pdo = self::connectMysql($storage);
-            return;
-        }
-        $this->pdo = new PDO('sqlite:' . $storage, null, null, [
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-            PDO::ATTR_STRINGIFY_FETCHES => false,
-            PDO::ATTR_TIMEOUT => self::BUSY_TIMEOUT,
-        ]);
-        $this->pdo->exec('PRAGMA foreign_keys = ON');
+        $this->pdo = self::connectMysql($config);
     }
 
     public static function connectMysql(array $config): PDO
@@ -64,83 +51,7 @@ final class CardDb
         return $pdo;
     }
 
-    public function initialize(bool $demo = true, ?string $adminPassword = null): bool
-    {
-        if ($this->mysql) {
-            return $this->initializeMysql($demo, $adminPassword);
-        }
-        $version = $this->schemaVersion();
-        $bootstrap = $adminPassword !== null && $adminPassword !== '';
-        // A normal request takes neither a write lock nor a schema lock for DDL.
-        if ($version === self::SCHEMA_VERSION && (!$bootstrap || $this->hasAdmin())) {
-            return $this->initializedMode() === 'demo';
-        }
-        if ($version === 0 && $this->databaseIsEmpty()) {
-            $this->enableWal();
-        }
-
-        // Rebuilding the parent table requires turning FKs off on this connection
-        // before BEGIN. They are checked explicitly before commit and restored below.
-        $mayRebuild = $version < self::SCHEMA_VERSION;
-        if ($mayRebuild) {
-            $this->pdo->exec('PRAGMA foreign_keys = OFF');
-        }
-        try {
-            return $this->transaction(true, function () use ($demo, $bootstrap, $adminPassword, $mayRebuild): bool {
-                // Another worker may have finished before we acquired the write lock.
-                $version = $this->schemaVersion();
-                $upgrade = $version < self::SCHEMA_VERSION;
-                if ($upgrade) {
-                    if (!$mayRebuild || (int) $this->pdo->query('PRAGMA foreign_keys')->fetchColumn() !== 0) {
-                        throw new RuntimeException('数据库外键检查模式不允许重建数据表。');
-                    }
-                    if ($version === 0 && $this->databaseIsEmpty()) {
-                        $this->runSchema('schema.sql');
-                    } elseif ((int) $this->execute("SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table'
-                        AND name IN ('settings', 'users', 'sessions', 'applications', 'application_events', 'notifications')"
-                    )->fetchColumn() !== 6) {
-                        throw new RuntimeException('现有数据库缺少 v1 数据表，已停止升级。');
-                    }
-                    if ($version < 2) {
-                        $this->runSchema('upgrade-v2.sql');
-                    }
-                    $this->runSchema('upgrade-v3.sql');
-                    $mode = $this->initialMode();
-                    if ($mode === null) {
-                        // An unmarked database with existing accounts must not be demo-seeded.
-                        $hasUsers = $this->execute('SELECT 1 FROM users LIMIT 1')->fetchColumn() !== false;
-                        $mode = $demo && !$hasUsers ? 'demo' : 'production';
-                        $this->execute("INSERT INTO settings (`key`, value) VALUES ('initial_mode', ?)", [$mode]);
-                        if ($mode === 'demo') {
-                            $this->seedDemo();
-                        }
-                    }
-                } else {
-                    $mode = $this->initializedMode();
-                }
-                if ($bootstrap && !$this->hasAdmin()) {
-                    if (strlen($adminPassword) > 1024) {
-                        throw new InvalidArgumentException('CARD_ADMIN_PASSWORD 不能超过 1024 字节');
-                    }
-                    $this->addUser('admin', '系统管理员', 'admin', $adminPassword);
-                }
-                if ($upgrade) {
-                    if ($this->pdo->query('PRAGMA foreign_key_check')->fetch() !== false
-                        || $this->pdo->query('PRAGMA quick_check')->fetchAll(PDO::FETCH_COLUMN) !== ['ok']) {
-                        throw new RuntimeException('升级后 SQLite 完整性或外键校验未通过。');
-                    }
-                    $this->pdo->exec('PRAGMA user_version = ' . self::SCHEMA_VERSION);
-                }
-                return $mode === 'demo';
-            });
-        } finally {
-            if ($mayRebuild) {
-                $this->pdo->exec('PRAGMA foreign_keys = ON');
-            }
-        }
-    }
-
-    private function initializeMysql(bool $demo, ?string $adminPassword): bool
+    public function initialize(bool $demo = false, ?string $adminPassword = null): bool
     {
         $mode = $this->initialMode();
         $bootstrap = $adminPassword !== null && $adminPassword !== '';
@@ -193,8 +104,9 @@ final class CardDb
             return null;
         }
         return $this->one(
-            'SELECT ' . self::USER_FIELDS . ' FROM users
-            WHERE id = (SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?)',
+            'SELECT ' . self::USER_FIELDS . " FROM users
+            WHERE id = (SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?)
+                AND LEFT(username, 6) <> 'guest-'",
             [self::tokenHash($token), time()],
             [0]
         );
@@ -202,9 +114,11 @@ final class CardDb
 
     public function login(string $username, string $password, string $role, ?string $oldToken): array
     {
+        $account = $role === 'student' ? 'LOWER(username)' : 'username';
         $user = $this->one(
-            'SELECT ' . self::USER_FIELDS . ', password_salt, password_hash FROM users WHERE username = ? AND role = ?',
-            [$username, $role]
+            'SELECT ' . self::USER_FIELDS . ", password_salt, password_hash FROM users
+            WHERE $account = ? AND role = ? AND LEFT(username, 6) <> 'guest-'",
+            [$role === 'student' ? strtolower($username) : $username, $role]
         );
         // Do the same amount of password work even when the account/role doesn't exist.
         $actual = self::passwordHash($password, $user['password_salt'] ?? str_repeat("\0", 16));
@@ -308,37 +222,49 @@ final class CardDb
         return $this->transaction(false, fn (): array => $this->loadApplication($id, $studentId));
     }
 
-    public function latestStatus(string $studentNo): ?string
+    public function registerStudent(string $studentNo, string $name, string $className, string $password): void
+    {
+        if ($this->one('SELECT id FROM users WHERE LOWER(username) = ?', [$studentNo])) {
+            throw new CardError(409, '该联院学号已注册，请直接登录。');
+        }
+        try {
+            $this->addUser($studentNo, $name, 'student', $password, '', $className);
+        } catch (PDOException $error) {
+            if ((int) ($error->errorInfo[1] ?? 0) === 1062) {
+                throw new CardError(409, '该联院学号已注册，请直接登录。');
+            }
+            throw $error;
+        }
+    }
+
+    public function latestStatus(int $studentId): ?string
     {
         $row = $this->one("SELECT CASE WHEN " . $this->overdueSql() . " THEN 'overdue' ELSE status END AS status
-            FROM applications WHERE LOWER(student_no) = LOWER(?) ORDER BY id DESC LIMIT 1",
-            [self::overdueCutoff(), $studentNo]);
+            FROM applications WHERE student_id = ? ORDER BY id DESC LIMIT 1",
+            [self::overdueCutoff(), $studentId]);
         return $row['status'] ?? null;
     }
 
-    public static function receiptUsername(string $code): string
+    public function claimLegacyApplication(array $student, string $code): array
     {
-        return 'guest-' . substr(hash('sha256', $code), 0, 56);
-    }
-
-    // A receipt owns exactly one application, independently of the student number entered.
-    public function submitForm(array $fields, ?array $signedIn): array
-    {
-        $number = $fields['student_no'];
-        return $this->submitTransaction($number, function () use ($fields, $number, $signedIn): array {
-            $receipt = null;
-            if ($signedIn && $signedIn['role'] === 'student' && !str_starts_with($signedIn['username'], 'guest-')
-                && $signedIn['username'] === $number) {
-                $id = (int) $signedIn['id'];
-            } else {
-                $receipt = bin2hex(random_bytes(16));
-                $id = $this->addUser(self::receiptUsername($receipt), $fields['name'], 'student', $receipt, '', $fields['class_name']);
+        $guest = 'guest-' . substr(hash('sha256', $code), 0, 56);
+        return $this->transaction(true, function () use ($student, $guest): array {
+            // The original submit event keeps the guest owner available after a successful claim.
+            $app = $this->one("SELECT a.id, a.student_id, a.student_no, u.id AS guest_id
+                FROM users u JOIN application_events e ON e.actor_id = u.id AND e.kind = 'submit'
+                JOIN applications a ON a.id = e.application_id
+                WHERE u.username = ? LIMIT 1 FOR UPDATE", [$guest]);
+            if ($app === null || strcasecmp($app['student_no'], $student['username']) !== 0) {
+                throw new CardError(404, '查询码无效，或原申请的联院学号与本账号不一致。');
             }
-            $snapshot = ['id' => $id, 'name' => $fields['name'], 'username' => $number,
-                'college' => '', 'class_name' => $fields['class_name']];
-            $appId = $this->insertApplication($snapshot, 'other', '', $fields['description'], self::stamp());
-            return ['number' => $this->one('SELECT number FROM applications WHERE id = ?', [$appId])['number'],
-                'receipt' => $receipt];
+            $studentId = (int) $student['id'];
+            $owner = (int) $app['student_id'];
+            if ($owner === (int) $app['guest_id']) {
+                $this->execute('UPDATE applications SET student_id = ? WHERE id = ?', [$studentId, (int) $app['id']]);
+            } elseif ($owner !== $studentId) {
+                throw new CardError(404, '该申请无法关联到本账号。');
+            }
+            return $this->loadApplication((int) $app['id'], $studentId);
         });
     }
 
@@ -354,7 +280,7 @@ final class CardDb
     {
         // Guest and signed-in submissions for the same number share the lock.
         $lock = hash('sha256', 'campus-card-apply:' . mb_strtolower($number, 'UTF-8'));
-        if ($this->mysql && (int) $this->execute('SELECT GET_LOCK(?, ?)', [$lock, self::BUSY_TIMEOUT])->fetchColumn() !== 1) {
+        if ((int) $this->execute('SELECT GET_LOCK(?, ?)', [$lock, self::BUSY_TIMEOUT])->fetchColumn() !== 1) {
             throw new CardError(503, '服务繁忙，请稍后重试。');
         }
         try {
@@ -366,9 +292,168 @@ final class CardDb
                 return $insert();
             });
         } finally {
-            if ($this->mysql) {
-                $this->execute('SELECT RELEASE_LOCK(?)', [$lock])->closeCursor();
+            $this->execute('SELECT RELEASE_LOCK(?)', [$lock])->closeCursor();
+        }
+    }
+
+    private const SUPPORT_FAQ = [
+        [
+            '怎么补办饭卡',
+            '/\A(?:(?:饭卡|校园卡)(?:丢了|坏了)(?:怎么办|怎么补办)|(?:怎么|怎样|如何|哪里|在哪儿?)?(?:补办|办理补办|申请补办)(?:饭卡|校园卡)?(?:怎么申请|怎么补办|流程)?|补办(?:饭卡|校园卡)?需要填什么)\z/u',
+            '先用联院学号注册并登录。进入「提交申请」，核对账号资料，填写补办理由即可。提交后在「我的申请」查看结果。',
+        ],
+        [
+            '怎么查进度',
+            '/\A(?:(?:怎么|怎样|如何|哪里|在哪儿?)?(?:查|查询|查看)(?:饭卡)?(?:补办|办理|审核)?(?:申请)?(?:进度|结果|状态)|(?:补办|办理|审核|申请)(?:进度|结果|状态)(?:怎么|怎样|如何)查)\z/u',
+            '用联院学号登录后，打开「我的申请」查看本账号的办理进度、取卡时间和窗口。若手里有旧查询码，可以在那里关联以前的申请。',
+        ],
+        [
+            '怎么改期',
+            '/\A(?:(?:怎么|怎样|如何|哪里|在哪儿?)?(?:申请)?(?:改期|改取卡时间|更改取卡时间)|(?:取卡时间不合适|取卡时间冲突|取卡时间和上课冲突|取卡时间撞课)(?:怎么办)?)\z/u',
+            '取卡时间安排好后，登录并在「我的申请」打开详情，选择「申请改期」并填写原因。提交后在原申请里查看处理结果。',
+        ],
+        [
+            '领卡要带什么',
+            '/\A(?:(?:领卡|取卡)(?:时)?(?:要|需要)(?:带|出示)(?:什么|哪些证件)|(?:领卡|取卡)(?:地点|时间)(?:怎么查|在哪儿?)?|(?:怎么|怎样|如何|哪里|在哪儿?)(?:领卡|取卡))\z/u',
+            '请登录并打开申请详情，查看安排的取卡时间和窗口。领取时请按通知出示学生证等有效证件。',
+        ],
+        [
+            '怎么撤回申请',
+            '/\A(?:怎么|怎样|如何)?(?:撤回|取消)(?:补办|饭卡补办)?申请\z/u',
+            '登录后可在申请详情里撤回待审核的申请。申请已进入后续办理时，可以转人工咨询。',
+        ],
+    ];
+
+    private static function supportAutoReply(string $body): ?string
+    {
+        if (mb_strlen($body, 'UTF-8') > 40) {
+            return null;
+        }
+        $question = preg_replace('/[\p{Z}\p{P}\s]+/u', '', $body) ?? '';
+        $question = preg_replace('/\A(?:你好|您好)?(?:请问)?/u', '', $question) ?? '';
+        foreach (self::SUPPORT_FAQ as [, $pattern, $reply]) {
+            if (preg_match($pattern, $question)) {
+                return $reply;
             }
+        }
+        return null;
+    }
+
+    public function supportForVisitor(string $visitor): array
+    {
+        return $this->transaction(false, function () use ($visitor): array {
+            $chat = $this->one('SELECT id, human_requested, awaiting_reply FROM support_conversations WHERE visitor_hash = ?',
+                [hash('sha256', $visitor)]);
+            $history = $chat ? $this->supportHistory((int) $chat['id']) : ['messages' => [], 'has_older' => false];
+            if ($chat && (int) $chat['human_requested'] === 1) {
+                return $history + ['mode' => (int) $chat['awaiting_reply'] === 1 ? 'waiting' : 'human', 'questions' => []];
+            }
+            return $history + ['mode' => 'bot', 'questions' => array_column(array_slice(self::SUPPORT_FAQ, 0, 4), 0)];
+        });
+    }
+
+    public function supportInbox(int $page): array
+    {
+        $offset = ($page - 1) * 25;
+        $chats = $this->execute("SELECT c.id, c.awaiting_reply, c.updated_at,
+            (SELECT SUBSTR(m.body, 1, 80) FROM support_messages m
+                WHERE m.conversation_id = c.id AND m.is_bot = 0 ORDER BY m.id DESC LIMIT 1) AS preview
+            FROM support_conversations c WHERE c.human_requested = 1
+            ORDER BY c.awaiting_reply DESC, c.updated_at DESC, c.id DESC LIMIT 26 OFFSET $offset")->fetchAll();
+        return ['conversations' => array_slice($chats, 0, 25), 'has_next' => count($chats) > 25];
+    }
+
+    public function supportForAdmin(int $id): array
+    {
+        if (!$this->one('SELECT id FROM support_conversations WHERE id = ? AND human_requested = 1', [$id])) {
+            throw new CardError(404, '该人工会话不存在。');
+        }
+        return $this->supportHistory($id);
+    }
+
+    public function sendSupportMessage(string $visitor, string $source, ?string $body): void
+    {
+        $visitorHash = hash('sha256', $visitor);
+        $secret = $this->one("SELECT value FROM settings WHERE `key` = 'support_source_secret'")['value'] ?? null;
+        if ($secret === null) {
+            $this->execute("INSERT IGNORE INTO settings (`key`, value) VALUES ('support_source_secret', ?)", [bin2hex(random_bytes(32))]);
+            $secret = $this->one("SELECT value FROM settings WHERE `key` = 'support_source_secret'")['value'];
+        }
+        $sourceKey = hash_hmac('sha256', $source, $secret);
+        if ((int) $this->execute('SELECT GET_LOCK(?, ?)', [$sourceKey, self::BUSY_TIMEOUT])->fetchColumn() !== 1) {
+            throw new CardError(503, '客服暂时繁忙，请稍后重试。');
+        }
+        try {
+            $this->transaction(true, function () use ($visitorHash, $sourceKey, $body): void {
+                $now = self::chinaNow();
+                $stamp = self::stamp($now);
+                $chat = $this->one('SELECT id, human_requested FROM support_conversations WHERE visitor_hash = ? FOR UPDATE',
+                    [$visitorHash]);
+                $human = $chat && (int) $chat['human_requested'] === 1;
+                if ($human && $body === null) {
+                    return;
+                }
+                if ($chat === null) {
+                    $opened = (int) $this->execute('SELECT COUNT(*) FROM support_conversations WHERE source_key = ? AND created_at >= ?',
+                        [$sourceKey, self::stamp($now->modify('-1 hour'))])->fetchColumn();
+                    if ($opened >= 30) {
+                        throw new CardError(429, '新会话过多，请稍后再试。');
+                    }
+                    $this->execute('INSERT INTO support_conversations (visitor_hash, source_key, created_at, updated_at, human_requested)
+                        VALUES (?, ?, ?, ?, 0)', [$visitorHash, $sourceKey, $stamp, $stamp]);
+                    $id = (int) $this->pdo->lastInsertId();
+                } else {
+                    $id = (int) $chat['id'];
+                    if ($body !== null) {
+                        $recent = $this->one('SELECT created_at FROM support_messages
+                            WHERE conversation_id = ? AND admin_id IS NULL AND is_bot = 0 ORDER BY id DESC LIMIT 1', [$id]);
+                        if ($recent && $recent['created_at'] > self::stamp($now->modify('-3 seconds'))) {
+                            throw new CardError(429, '发送太快了，请稍等几秒。');
+                        }
+                    }
+                }
+                $answer = null;
+                if (!$human) {
+                    $answer = $body === null ? null : self::supportAutoReply($body);
+                    if ($answer === null) {
+                        $this->execute('UPDATE support_conversations SET human_requested = 1 WHERE id = ?', [$id]);
+                        $answer = '已转人工客服。客服可以看到前面的对话，你也可以继续补充问题。请稍后回到这里查看回复。';
+                    }
+                }
+                $this->storeSupportMessage($id, null, $body ?? '请求转人工客服', $stamp);
+                if ($answer !== null) {
+                    $this->storeSupportMessage($id, null, $answer, $stamp, true);
+                }
+            });
+        } finally {
+            $this->execute('SELECT RELEASE_LOCK(?)', [$sourceKey])->closeCursor();
+        }
+    }
+
+    public function replyToSupport(int $id, int $adminId, string $body): void
+    {
+        $this->transaction(true, function () use ($id, $adminId, $body): void {
+            if (!$this->one('SELECT id FROM support_conversations WHERE id = ? AND human_requested = 1 FOR UPDATE', [$id])) {
+                throw new CardError(404, '该人工会话不存在。');
+            }
+            $this->storeSupportMessage($id, $adminId, $body, self::stamp());
+        });
+    }
+
+    private function supportHistory(int $id): array
+    {
+        $rows = $this->execute("SELECT id, CASE WHEN is_bot = 1 THEN 'bot' WHEN admin_id IS NULL THEN 'visitor' ELSE 'staff' END AS sender,
+            body, created_at FROM support_messages WHERE conversation_id = ? ORDER BY id DESC LIMIT 101", [$id])->fetchAll();
+        return ['messages' => array_reverse(array_slice($rows, 0, 100)), 'has_older' => count($rows) > 100];
+    }
+
+    private function storeSupportMessage(int $id, ?int $adminId, string $body, string $stamp, bool $bot = false): void
+    {
+        $this->execute('INSERT INTO support_messages (conversation_id, admin_id, body, created_at, is_bot) VALUES (?, ?, ?, ?, ?)',
+            [$id, $adminId, $body, $stamp, (int) $bot]);
+        if (!$bot) {
+            $this->execute('UPDATE support_conversations SET awaiting_reply = CASE WHEN human_requested = 1 THEN ? ELSE 0 END,
+                updated_at = ? WHERE id = ?', [$adminId === null ? 1 : 0, $stamp, $id]);
         }
     }
 
@@ -376,15 +461,14 @@ final class CardDb
     {
         $this->transaction(true, function () use ($studentId, $id): void {
             $stamp = self::stamp();
-            $greatest = $this->mysql ? 'GREATEST' : 'max';
             if ($id === null) {
                 $this->execute(
-                    "UPDATE notifications SET read_at = $greatest(?, created_at) WHERE student_id = ? AND read_at IS NULL",
+                    "UPDATE notifications SET read_at = GREATEST(?, created_at) WHERE student_id = ? AND read_at IS NULL",
                     [$stamp, $studentId]
                 );
             } else {
                 $updated = $this->execute(
-                    "UPDATE notifications SET read_at = COALESCE(read_at, $greatest(?, created_at))
+                    "UPDATE notifications SET read_at = COALESCE(read_at, GREATEST(?, created_at))
                     WHERE id = ? AND student_id = ?",
                     [$stamp, $id, $studentId]
                 );
@@ -464,31 +548,6 @@ final class CardDb
         });
     }
 
-    private function schemaVersion(): int
-    {
-        $version = (int) $this->pdo->query('PRAGMA user_version')->fetchColumn();
-        if (!in_array($version, [0, 1, 2, self::SCHEMA_VERSION], true)) {
-            throw new RuntimeException("不支持的数据库版本：$version。");
-        }
-        return $version;
-    }
-
-    private function databaseIsEmpty(): bool
-    {
-        return $this->execute("SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' LIMIT 1")
-            ->fetchColumn() === false;
-    }
-
-    private function runSchema(string $file): void
-    {
-        $path = __DIR__ . DIRECTORY_SEPARATOR . $file;
-        $sql = is_readable($path) ? file_get_contents($path) : false;
-        if ($sql === false || trim($sql) === '') {
-            throw new RuntimeException("无法读取数据库结构 $file。");
-        }
-        $this->pdo->exec($sql);
-    }
-
     private function initialMode(): ?string
     {
         $mode = $this->execute("SELECT value FROM settings WHERE `key` = 'initial_mode'")->fetchColumn();
@@ -501,66 +560,24 @@ final class CardDb
         return $mode;
     }
 
-    private function initializedMode(): string
-    {
-        return $this->initialMode() ?? throw new RuntimeException('数据库缺少初始化设置。');
-    }
-
     private function hasAdmin(): bool
     {
         return $this->execute("SELECT 1 FROM users WHERE role = 'admin' LIMIT 1")->fetchColumn() !== false;
     }
 
-    private function enableWal(): void
-    {
-        // SQLite can return BUSY immediately during the initial journal-mode switch.
-        $deadline = hrtime(true) + self::BUSY_TIMEOUT * 1_000_000_000;
-        for (;;) {
-            try {
-                $this->pdo->query('PRAGMA journal_mode = WAL')->fetchColumn();
-                return;
-            } catch (PDOException $error) {
-                if (((int) ($error->errorInfo[1] ?? 0) & 0xff) !== 5 || hrtime(true) >= $deadline) {
-                    throw $error;
-                }
-                usleep(50_000);
-            }
-        }
-    }
-
     private function transaction(bool $write, callable $action): mixed
     {
-        if ($this->mysql) {
-            if ($write) {
-                // Reads after acquiring an application row lock must see the latest committed state.
-                $this->pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
-            } else {
-                $this->pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-            }
-            $this->pdo->beginTransaction();
-            try {
-                $result = $action();
-                $this->pdo->commit();
-                return $result;
-            } catch (Throwable $error) {
-                if ($this->pdo->inTransaction()) {
-                    $this->pdo->rollBack();
-                }
-                throw $error;
-            }
-        }
-
-        // Use SQL for all three operations: PDO's transaction API doesn't track manual BEGIN IMMEDIATE.
-        $this->pdo->exec($write ? 'BEGIN IMMEDIATE' : 'BEGIN');
+        // Reads after acquiring an application row lock must see the latest committed state.
+        $isolation = $write ? 'READ COMMITTED' : 'REPEATABLE READ';
+        $this->pdo->exec('SET TRANSACTION ISOLATION LEVEL ' . $isolation);
+        $this->pdo->beginTransaction();
         try {
             $result = $action();
-            $this->pdo->exec('COMMIT');
+            $this->pdo->commit();
             return $result;
         } catch (Throwable $error) {
-            try {
-                $this->pdo->exec('ROLLBACK');
-            } catch (PDOException) {
-                // Preserve the original error if SQLite already rolled back.
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
             }
             throw $error;
         }
@@ -601,8 +618,7 @@ final class CardDb
 
     private function overdueSql(): string
     {
-        $pickupTime = $this->mysql ? "CONCAT(pickup_at, ':00')" : "(pickup_at || ':00')";
-        return "status = 'scheduled' AND $pickupTime < ?";
+        return "status = 'scheduled' AND CONCAT(pickup_at, ':00') < ?";
     }
 
     private static function overdueCutoff(?DateTimeImmutable $now = null): string
@@ -670,7 +686,7 @@ final class CardDb
 
     private function seedDemo(): void
     {
-        $admin = $this->addUser('admin', '系统管理员', 'admin', 'Admin123!');
+        $admin = $this->addUser('DemoAdmin', '演示管理员', 'admin', 'FenDemoA1!');
         $students = [
             ['2024010101', '林晓雨', '信息工程学院', '软件工程 2401 班', '13800138001'],
             ['2024010102', '陈子涵', '管理学院', '工商管理 2402 班', '13900139002'],
@@ -679,7 +695,7 @@ final class CardDb
         ];
         $rows = [];
         foreach ($students as $i => [$username, $name, $college, $className, $phone]) {
-            $id = $this->addUser($username, $name, 'student', $i < 2 ? 'Student123!' : self::randomToken(24),
+            $id = $this->addUser($username, $name, 'student', $i === 0 ? 'FenDemoS1!' : self::randomToken(24),
                 $college, $className, $phone);
             $rows[] = $this->one('SELECT ' . self::USER_FIELDS . ' FROM users WHERE id = ?', [$id]);
         }
@@ -782,25 +798,15 @@ final class CardDb
 
     private function insertApplication(array $user, string $reason, string $phone, string $description, string $stamp): int
     {
-        if ($this->mysql) {
-            // Allocate the ID in the database. The temporary number is replaced before commit.
-            $this->execute(
-                'INSERT INTO applications(number, student_id, student_name, student_no, college,
-                    class_name, reason, phone, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                ['TMP' . bin2hex(random_bytes(16)), $user['id'], $user['name'], $user['username'], $user['college'],
-                    $user['class_name'], $reason, $phone, $description, $stamp, $stamp]
-            );
-            $id = (int) $this->pdo->lastInsertId();
-            $this->execute('UPDATE applications SET number = ? WHERE id = ?', [self::applicationNumber($id, $stamp), $id]);
-        } else {
-            $id = (int) $this->execute('SELECT COALESCE(MAX(id), 0) + 1 FROM applications')->fetchColumn();
-            $this->execute(
-                'INSERT INTO applications(id, number, student_id, student_name, student_no, college,
-                    class_name, reason, phone, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                [$id, self::applicationNumber($id, $stamp), $user['id'], $user['name'], $user['username'], $user['college'],
-                    $user['class_name'], $reason, $phone, $description, $stamp, $stamp]
-            );
-        }
+        // Allocate the ID in the database. The temporary number is replaced before commit.
+        $this->execute(
+            'INSERT INTO applications(number, student_id, student_name, student_no, college,
+                class_name, reason, phone, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            ['TMP' . bin2hex(random_bytes(16)), $user['id'], $user['name'], $user['username'], $user['college'],
+                $user['class_name'], $reason, $phone, $description, $stamp, $stamp]
+        );
+        $id = (int) $this->pdo->lastInsertId();
+        $this->execute('UPDATE applications SET number = ? WHERE id = ?', [self::applicationNumber($id, $stamp), $id]);
         $this->recordEvent($id, $user['id'], 'submit', 'pending', '已提交申请', '', $stamp);
         return $id;
     }
@@ -818,10 +824,7 @@ final class CardDb
             $sql .= ' AND student_id = ?';
             $params[] = $studentId;
         }
-        if ($this->mysql) {
-            $sql .= ' FOR UPDATE';
-        }
-        return $this->one($sql, $params) ?? throw new CardError(404, '未找到这条申请。');
+        return $this->one($sql . ' FOR UPDATE', $params) ?? throw new CardError(404, '未找到这条申请。');
     }
 
     private function updateApplication(int $appId, string $stamp, array $fields = []): void
