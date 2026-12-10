@@ -32,13 +32,17 @@
 
 ### 数据库 ER 图
 
-按阿里云 MySQL 实库的 10 张表和 9 条外键拆成三页。每页标出主要字段和表之间的关系，并配有示例。
+总览图在一页内展示阿里云 MySQL 实库的 10 张表和 9 条外键。
+
+![饭卡通数据库 ER 总览图](docs/replacement-er-overview.png)
+
+[总览 Visio 版（.vsdx）](docs/replacement-er-overview.vsdx) · [总览 draw.io 版](docs/replacement-er-overview.drawio)
+
+三页详图分别说明主要字段和表之间的关系，并配有示例。
 
 1. [申请与账号](docs/replacement-er.png) 展示注册信息存在哪里，登录会话和补办申请如何关联用户，以及学生提交和管理员审核如何留下办理记录。
 2. [通知、改期与评价](docs/replacement-er-application.png) 说明旧单关联到学生账号后，通知怎样通过复合外键同步更新归属，并展示改期和评价的关系。
 3. [在线客服](docs/replacement-er-support.png) 展示访客留言、机器人回复和管理员回复如何归在同一个客服会话。
-
-![第 1 页：申请与账号](docs/replacement-er.png)
 
 [下载三页 Visio 版（.vsdx）](docs/replacement-er.vsdx) · [下载三页 draw.io 版](docs/replacement-er.drawio)
 
