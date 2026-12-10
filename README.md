@@ -32,13 +32,15 @@
 
 ### 数据库 ER 图
 
-ER 图按阿里云 MySQL 的实际结构核对，共 10 张表和 9 条外键。补办申请的内部主键 `id` 用于关联办理记录、改期请求和服务评价。通知用 `(application_id, student_id)` 对应申请与归属学生，每份申请最多有一条评价。
+按阿里云 MySQL 实库的 10 张表和 9 条外键拆成三页。每张图都标出主要字段的中文含义，并用示例说明记录如何关联。
 
-在线客服通过客服会话关联多条消息。访客消息的 `admin_id` 为空，客服回复通过该字段关联管理员。
+1. [申请与账号](docs/replacement-er.png) 展示补办申请如何关联用户、登录会话和办理记录，并带出独立的系统配置表。
+2. [通知、改期与评价](docs/replacement-er-application.png) 以申请 ID 42 为例，展示通知如何核对归属、改期如何保留历史、评价如何限制为一条。
+3. [在线客服](docs/replacement-er-support.png) 展示同一个会话怎样保存学生留言和管理员回复。
 
-![饭卡通数据库 ER 图](docs/replacement-er.png)
+![第 1 页：申请与账号](docs/replacement-er.png)
 
-[下载 Visio 版（.vsdx）](docs/replacement-er.vsdx) · [下载可编辑 ER 图（draw.io）](docs/replacement-er.drawio) · [查看 MySQL 建表脚本](xkt-data/schema.mysql.sql)
+[下载三页 Visio 版（.vsdx）](docs/replacement-er.vsdx) · [下载三页 draw.io 版](docs/replacement-er.drawio) · [查看仓库 MySQL 建表脚本](xkt-data/schema.mysql.sql)
 
 ## 技术栈
 
