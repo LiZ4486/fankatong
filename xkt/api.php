@@ -122,10 +122,101 @@ function cardText(array $data, string $key, string $label, int $max, bool $optio
     if ($value === '' && !$optional) {
         throw new CardError(400, '请填写' . $label . '。');
     }
+    if ($value !== '' && preg_match('/\A[\p{Z}\p{C}\s]*\z/u', $value)) {
+        throw new CardError(400, $label . '必须包含可见文字。');
+    }
     if (mb_strlen($value, 'UTF-8') > $max) {
         throw new CardError(400, "$label 不能超过 $max 个字符。");
     }
     return $value;
+}
+
+function profileText(array $input, string $key, string $label, int $max): string
+{
+    $text = cardText($input, $key, $label, $max);
+    if (preg_match('/[<>\p{Cf}]/u', $text) || !preg_match('/[\p{L}\p{N}]/u', $text)) {
+        throw new CardError(400, $label . '格式不正确，请填写正常的姓名或班级。');
+    }
+    return $text;
+}
+
+function newPassword(array $input): string
+{
+    $password = $input['password'] ?? null;
+    if (!is_string($password) || strlen($password) > 512 || mb_strlen($password, 'UTF-8') < 8
+        || mb_strlen($password, 'UTF-8') > 128 || preg_match('/\A\s*\z/u', $password)) {
+        throw new CardError(400, '请设置 8 至 128 个字符的密码。');
+    }
+    return $password;
+}
+
+function currentPassword(array $input): string
+{
+    $value = $input['current'] ?? null;
+    if (!is_string($value) || $value === '' || strlen($value) > 1024) {
+        throw new CardError(400, '请输入当前密码。');
+    }
+    return $value;
+}
+
+function listPage(): int
+{
+    $page = $_GET['page'] ?? '1';
+    if (!is_string($page) || !preg_match('/^[1-9][0-9]{0,7}$/D', $page)) {
+        throw new CardError(400, '页码无效。');
+    }
+    return (int) $page;
+}
+
+function studentNumber(array $input): string
+{
+    $studentNo = strtolower(cardText($input, 'student_no', '联院学号', 32));
+    if (!preg_match('/\A[a-z0-9]{4,32}\z/D', $studentNo)) {
+        throw new CardError(400, '联院学号需为 4 至 32 位英文字母或数字。');
+    }
+    return $studentNo;
+}
+
+function rosterRequest(CardDb $db, int $adminId, string $remote, array $input): array
+{
+    $action = cardEnum($input, 'action', ['import', 'rows', 'enable', 'disable'], '名单操作无效。');
+    if ($action === 'rows') {
+        onlyKeys($input, 'action', 'token', 'offset', 'rows');
+        $offset = $input['offset'] ?? null;
+        $rows = $input['rows'] ?? null;
+        if (!is_int($offset) || $offset < 0 || $offset >= 20000 || !is_array($rows) || !$rows || count($rows) > 250) {
+            throw new CardError(400, '名单分批数据无效。');
+        }
+        $token = cardText($input, 'token', '导入凭证', 48);
+        $validated = [];
+        foreach ($rows as $i => $row) {
+            try {
+                if (!is_array($row) || count($row) !== 3) {
+                    throw new CardError(400, '每行需要联院学号、姓名和班级三列。');
+                }
+                $fields = array_combine(['student_no', 'name', 'class_name'], $row);
+                $validated[] = [studentNumber($fields), profileText($fields, 'name', '姓名', 120),
+                    profileText($fields, 'class_name', '班级', 100)];
+            } catch (CardError $e) {
+                throw new CardError(400, '第 ' . ($offset + $i + 2) . ' 行有误。' . $e->getMessage());
+            }
+        }
+        return $db->importRosterRows($adminId, $token, $offset, $validated);
+    }
+    onlyKeys($input, 'action', 'version', 'password', 'total');
+    $version = $input['version'] ?? null;
+    $total = $input['total'] ?? 0;
+    if (!is_int($version) || $version < 0 || !is_int($total)
+        || ($action === 'import' && ($total < 1 || $total > 20000))) {
+        throw new CardError(400, '请检查名单版本和人数，每份名单限 1 至 20000 人。');
+    }
+    $password = $input['password'] ?? null;
+    if (!is_string($password) || $password === '' || strlen($password) > 1024) {
+        throw new CardError(400, '请输入当前管理员密码。');
+    }
+    $db->limitAction('roster', $remote, (string) $adminId);
+    $db->confirmAdminPassword($adminId, $password);
+    return $db->configureRoster($adminId, $version, $action, $total);
 }
 
 function cardEnum(array $data, string $key, array $choices, string $error): string
@@ -155,8 +246,13 @@ function tokenFromCookie(): ?string
 
 function sendSessionCookie(?string $token): void
 {
-    $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? '; Secure' : '';
-    header('Set-Cookie: ' . CARD_COOKIE . '=' . ($token ?? '') . '; Path=' . CARD_COOKIE_PATH . '; HttpOnly; SameSite=Strict; Max-Age=' . ($token === null ? 0 : CARD_TTL) . $secure);
+    setcookie(CARD_COOKIE, $token ?? '', [
+        'expires' => $token === null ? time() - 86400 : time() + CARD_TTL,
+        'path' => CARD_COOKIE_PATH,
+        'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
+        'httponly' => true,
+        'samesite' => 'Strict',
+    ]);
 }
 
 function supportVisitor(): ?string
@@ -175,6 +271,15 @@ function requireRole(CardDb $db, string $role, ?string $token): array
         throw new CardError(403, '当前账号没有访问权限。');
     }
     return $user;
+}
+
+function requireSuper(CardDb $db, ?string $token): array
+{
+    $admin = requireRole($db, 'admin', $token);
+    if (($admin['admin_role'] ?? '') !== 'super') {
+        throw new CardError(403, '仅超级管理员可进行该操作。');
+    }
+    return $admin;
 }
 
 function operationData(string $op, array $data): array
@@ -260,9 +365,105 @@ try {
     }
     $token = tokenFromCookie();
 
+    if ($method === 'GET' && $route === '/api/announcements') {
+        jsonResult(200, $db->announcementPage(false, listPage()));
+    }
+    if ($method === 'GET' && $route === '/api/admin/logs') {
+        requireSuper($db, $token);
+        jsonResult(200, $db->auditPage(listPage(), cardText($_GET, 'actor', '操作人', 64, true),
+            cardText($_GET, 'action', '操作类型', 40, true)));
+    }
+    if ($route === '/api/admin/announcements') {
+        $admin = requireSuper($db, $token);
+        if ($method === 'GET') {
+            jsonResult(200, $db->announcementPage(true, listPage()));
+        }
+        onlyKeys($input, 'id', 'version', 'title', 'body', 'status', 'pinned');
+        $status = cardEnum($input, 'status', ['draft', 'published', 'withdrawn'], '请选择公告状态。');
+        $id = $input['id'] ?? 0;
+        $version = $input['version'] ?? 0;
+        if (!is_int($id) || $id < 0 || !is_int($version) || $version < 0 || !is_bool($input['pinned'] ?? false)) {
+            throw new CardError(400, '公告信息无效。');
+        }
+        jsonResult(200, $db->saveAnnouncement((int) $admin['id'], $id, $version, $status,
+            cardText($input, 'title', '公告标题', 60, $status === 'withdrawn'),
+            cardText($input, 'body', '公告正文', 1000, $status === 'withdrawn', true), $input['pinned'] ?? false));
+    }
+    if ($method === 'POST' && $route === '/api/admin/reset-code') {
+        $admin = requireSuper($db, $token);
+        onlyKeys($input, 'student_no', 'name', 'class_name', 'verified', 'current');
+        if (($input['verified'] ?? null) !== true) {
+            throw new CardError(400, '请先当面核验学生证件。');
+        }
+        $db->limitAction('issue_code', $remote, (string) $admin['id']);
+        jsonResult(200, $db->issueCode((int) $admin['id'], studentNumber($input),
+            profileText($input, 'name', '姓名', 120), profileText($input, 'class_name', '班级', 100), currentPassword($input)));
+    }
+    if ($method === 'POST' && in_array($route, ['/api/password/change', '/api/password/reset'], true)) {
+        if ($demo) {
+            throw new CardError(403, '演示环境不能修改密码。');
+        }
+        $user = $db->getUser($token);
+        if ($route === '/api/password/change') {
+            onlyKeys($input, 'current', 'password');
+            if (!$user) {
+                throw new CardError(401, '请先登录。');
+            }
+            $db->limitAction('change_password', $remote, (string) $user['id']);
+            $db->changePassword((int) $user['id'], currentPassword($input), newPassword($input));
+            sendSessionCookie(null);
+        } else {
+            onlyKeys($input, 'student_no', 'code', 'password');
+            if ($user) {
+                throw new CardError(409, '请先退出当前账号。');
+            }
+            $number = studentNumber($input);
+            $db->limitAction('reset', $remote, $number);
+            $db->resetStudentPassword($number, strtoupper(cardText($input, 'code', '重置码', 16)), newPassword($input));
+        }
+        jsonResult(200, ['ok' => true]);
+    }
+
+    if ($route === '/api/admin/model') {
+        $admin = requireSuper($db, $token);
+        if ($method === 'GET') {
+            jsonResult(200, $db->modelStatus());
+        }
+        onlyKeys($input, 'action', 'password', 'key');
+        $action = cardEnum($input, 'action', ['enable', 'disable'], '请选择客服操作。');
+        $password = $input['password'] ?? null;
+        if (!is_string($password) || $password === '' || strlen($password) > 1024) {
+            throw new CardError(400, '请输入当前管理员密码。');
+        }
+        $db->limitAction('model_config', $remote, (string) $admin['id']);
+        $db->confirmAdminPassword((int) $admin['id'], $password);
+        $result = $db->configureModel((int) $admin['id'], $action === 'enable' ? cardText($input, 'key', 'API Key', 200) : null);
+        error_log(sprintf('Campus card: administrator %d changed model status: %s', $admin['id'], $action));
+        jsonResult(200, $result);
+    }
+    if ($method === 'GET' && $route === '/api/admin/statistics') {
+        requireRole($db, 'admin', $token);
+        jsonResult(200, $db->statistics());
+    }
+
+    if ($route === '/api/admin/roster') {
+        $admin = requireSuper($db, $token);
+        if ($demo || $demoSite) {
+            throw new CardError(403, '演示环境不开放学籍名单管理。');
+        }
+        $result = $method === 'GET' ? $db->rosterStatus()
+            : rosterRequest($db, (int) $admin['id'], $remote, $input);
+        if ($method === 'POST' && isset($result['version'])) {
+            error_log(sprintf('Campus card: administrator %d roster %s, count %d, version %d',
+                $admin['id'], $input['action'], $result['count'], $result['version']));
+        }
+        jsonResult(200, $result);
+    }
+
     if ($method === 'GET') {
         if ($route === '/api/session') {
-            jsonResult(200, ['user' => $db->getUser($token), 'demo' => $demo, 'demo_site' => $demoSite]);
+            jsonResult(200, ['user' => $db->getUser($token), 'demo' => $demo, 'demo_site' => $demoSite,
+                'roster_enabled' => $db->rosterStatus()['enabled']]);
         }
         if ($route === '/api/support') {
             sameOrigin($host);
@@ -299,7 +500,12 @@ try {
                 throw new CardError(400, '无效的申请状态筛选。');
             }
             $query = cardText($_GET, 'q', '搜索关键字', 100, true);
-            jsonResult(200, $db->applications($status, $query));
+            $page = filter_var($_GET['page'] ?? 1, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 1000000]]);
+            $size = filter_var($_GET['size'] ?? 20, FILTER_VALIDATE_INT);
+            if ($page === false || !in_array($size, [10, 20, 50], true)) {
+                throw new CardError(400, '申请列表页码或每页条数无效。');
+            }
+            jsonResult(200, $db->applications($status, $query, $page, $size));
         }
         if (preg_match('#\A/api/(student|admin)/applications/([0-9]{1,19})\z#D', $route, $match)) {
             $user = requireRole($db, $match[1], $token);
@@ -313,8 +519,10 @@ try {
                 throw new CardError(400, '请启用浏览器 Cookie，再刷新客服页面。');
             }
             $transfer = $route === '/api/support/transfer';
-            onlyKeys($input, ...($transfer ? [] : ['body']));
-            $db->sendSupportMessage($visitor, $remote, $transfer ? null : cardText($input, 'body', '消息', 1000, false, true));
+            onlyKeys($input, ...($transfer ? [] : ['body', 'allow_ai']));
+            $message = $transfer ? null : cardText($input, 'body', '消息', 1000, false, true);
+            $db->limitAction($transfer ? 'transfer' : 'support', $remote, $visitor);
+            $db->sendSupportMessage($visitor, $remote, $message, !$demo && ($input['allow_ai'] ?? false) === true);
             jsonResult(201, $db->supportForVisitor($visitor));
         }
         if (preg_match('#\A/api/admin/support/([0-9]{1,19})\z#D', $route, $match)) {
@@ -329,17 +537,11 @@ try {
             if ($db->getUser($token) !== null) {
                 throw new CardError(409, '请先退出当前账号，再注册新账号。');
             }
-            $studentNo = strtolower(cardText($input, 'student_no', '联院学号', 32));
-            if (!preg_match('/\A[a-z0-9]{4,32}\z/D', $studentNo)) {
-                throw new CardError(400, '联院学号需为 4 至 32 位英文字母或数字。');
-            }
-            $password = $input['password'] ?? null;
-            if (!is_string($password) || strlen($password) > 512 || mb_strlen($password, 'UTF-8') < 8
-                || mb_strlen($password, 'UTF-8') > 128 || preg_match('/\A\s*\z/u', $password)) {
-                throw new CardError(400, '请设置 8 至 128 个字符的密码。');
-            }
-            $name = cardText($input, 'name', '姓名', 120);
-            $className = cardText($input, 'class_name', '班级', 100);
+            $studentNo = studentNumber($input);
+            $password = newPassword($input);
+            $name = profileText($input, 'name', '姓名', 120);
+            $className = profileText($input, 'class_name', '班级', 100);
+            $db->limitAction('register', $remote);
             $db->registerStudent($studentNo, $name, $className, $password);
             [$user, $freshToken] = $db->login($studentNo, $password, 'student', $token);
             sendSessionCookie($freshToken);
@@ -349,6 +551,7 @@ try {
             $student = requireRole($db, 'student', $token);
             onlyKeys($input, 'class_name', 'name', 'student_no', 'description');
             $description = cardText($input, 'description', '补办理由', 500, false, true);
+            $db->limitAction('apply', $remote, (string) $student['id']);
             $application = $db->submit($student, 'other', '', $description);
             jsonResult(201, ['application' => $application, 'number' => $application['number']]);
         }
@@ -368,6 +571,7 @@ try {
             if (!preg_match('/\A[0-9a-f]{32}\z/D', $code)) {
                 throw new CardError(400, '请输入旧申请的 32 位查询码。');
             }
+            $db->limitAction('claim', $remote, (string) $student['id']);
             jsonResult(200, ['application' => $db->claimLegacyApplication($student, $code)]);
         }
         if ($route === '/api/login') {
@@ -378,6 +582,7 @@ try {
             if (!is_string($password) || $password === '' || strlen($password) > 1024) {
                 throw new CardError(400, '请输入有效的密码。');
             }
+            $db->limitAction('login', $remote, $role . ':' . strtolower($username));
             [$user, $freshToken] = $db->login($username, $password, $role, $token);
             sendSessionCookie($freshToken);
             jsonResult(200, ['user' => $user]);
@@ -397,6 +602,7 @@ try {
                 throw new CardError(400, '请输入有效的 11 位手机号码。');
             }
             $description = cardText($input, 'description', '补办说明', 500, true, true);
+            $db->limitAction('apply', $remote, (string) $user['id']);
             jsonResult(201, ['application' => $db->submit($user, $reason, $phone, $description)]);
         }
         if ($route === '/api/student/notifications/read') {
@@ -414,6 +620,29 @@ try {
             $id = pathId($match[1]);
             jsonResult(200, ['application' => $db->studentChange($id, (int) $user['id'], $match[2], operationData($match[2], $input))]);
         }
+        if ($route === '/api/admin/applications/clear') {
+            $admin = requireSuper($db, $token);
+            onlyKeys($input, 'confirmation', 'through', 'count', 'password');
+            if (($input['confirmation'] ?? null) !== '清空') {
+                throw new CardError(400, '请输入「清空」确认操作。');
+            }
+            $through = $input['through'] ?? null;
+            $count = $input['count'] ?? null;
+            if (!is_string($through) || !preg_match('/\A[0-9]{1,19}\z/D', $through) || !is_int($count) || $count < 1) {
+                throw new CardError(400, '缺少要清空的申请范围，请刷新工作台后重试。');
+            }
+            $password = $input['password'] ?? null;
+            if (!is_string($password) || $password === '' || strlen($password) > 1024) {
+                throw new CardError(400, '请输入当前管理员密码。');
+            }
+            $db->limitAction('clear', $remote, (string) $admin['id']);
+            $db->confirmAdminPassword((int) $admin['id'], $password);
+            $cleared = $db->clearApplications((int) $admin['id'], pathId($through), $count);
+            if ($cleared > 0) {
+                error_log(sprintf('Campus card: administrator %d cleared %d applications', $admin['id'], $cleared));
+            }
+            jsonResult(200, ['cleared' => $cleared]);
+        }
         if (preg_match('#\A/api/admin/applications/([0-9]{1,19})/(review|schedule|complete|decline-reschedule|close|respond-feedback)\z#D', $route, $match)) {
             $user = requireRole($db, 'admin', $token);
             $id = pathId($match[1]);
@@ -422,6 +651,9 @@ try {
     }
     throw new CardError(404, '接口不存在。');
 } catch (CardError $e) {
+    if ($e->retryAfter !== null) {
+        header('Retry-After: ' . $e->retryAfter);
+    }
     jsonResult($e->status, ['error' => $e->getMessage()]);
 } catch (PDOException $e) {
     // Do not return paths, SQL statements or transport diagnostics to the browser.

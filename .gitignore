@@ -10,3 +10,10 @@
 *.key
 *.p12
 *.log
+
+# Do not commit student rosters or spreadsheet exports.
+*名单*.csv
+*名单*.xls*
+*roster*.csv
+*roster*.xls*
+/xkt-data/assistant.relay

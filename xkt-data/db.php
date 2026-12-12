@@ -6,12 +6,14 @@ class CardError extends RuntimeException
 {
     public int $status;
 
-    public function __construct(int $status, string $message)
+    public function __construct(int $status, string $message, public readonly ?int $retryAfter = null)
     {
         parent::__construct($message);
         $this->status = $status;
     }
 }
+
+require_once __DIR__ . '/DeepSeek.php';
 
 final class CardDb
 {
@@ -27,6 +29,22 @@ final class CardDb
     private const SESSION_SECONDS = 12 * 60 * 60;
     private const PASSWORD_ROUNDS = 600_000;
     private const BUSY_TIMEOUT = 8;
+    // Each policy lists a scope, number of attempts and window length in seconds.
+    private const RATE_LIMITS = [
+        'reset' => [['source', 32, 600], ['pair', 8, 600], ['subject', 16, 600]],
+        'change_password' => [['source', 30, 600], ['subject', 6, 600]],
+        'issue_code' => [['source', 24, 600], ['subject', 12, 600]],
+        'login' => [['source', 60, 600], ['pair', 8, 600], ['subject', 16, 600]],
+        'register' => [['source', 20, 3600]],
+        'apply' => [['source', 35, 3600], ['subject', 5, 3600]],
+        'claim' => [['source', 30, 600], ['subject', 8, 600]],
+        'support' => [['source', 100, 600], ['subject', 35, 600]],
+        'transfer' => [['source', 20, 600], ['subject', 4, 600]],
+        'model_config' => [['source', 12, 600], ['subject', 5, 600]],
+        'model_call' => [['source', 40, 3600], ['subject', 12, 3600], ['site', 200, 86400]],
+        'roster' => [['source', 20, 600], ['subject', 10, 600]],
+        'clear' => [['source', 12, 600], ['subject', 5, 600]],
+    ];
 
     private PDO $pdo;
 
@@ -103,13 +121,27 @@ final class CardDb
         if ($token === null) {
             return null;
         }
-        return $this->one(
+        $user = $this->one(
             'SELECT ' . self::USER_FIELDS . " FROM users
             WHERE id = (SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?)
                 AND LEFT(username, 6) <> 'guest-'",
             [self::tokenHash($token), time()],
             [0]
         );
+        return $this->withAdminRole($user);
+    }
+
+    // Check on every request so existing sessions immediately follow permission changes.
+    private function withAdminRole(?array $user): ?array
+    {
+        if (($user['role'] ?? null) === 'admin') {
+            $owner = $this->one("SELECT COALESCE(
+                (SELECT value FROM settings WHERE `key`='super_admin_id'),
+                (SELECT MIN(id) FROM users WHERE role='admin')) AS owner")['owner'];
+            $user['admin_role'] = $this->initialMode() === 'production' && (int) $owner === (int) $user['id']
+                ? 'super' : 'reviewer';
+        }
+        return $user;
     }
 
     public function login(string $username, string $password, string $role, ?string $oldToken): array
@@ -129,7 +161,15 @@ final class CardDb
         unset($user['password_salt'], $user['password_hash']);
         $token = self::randomToken(32);
         $now = time();
-        $this->transaction(true, function () use ($user, $oldToken, $token, $now): void {
+        $this->transaction(true, function () use ($user, $oldToken, $token, $now, $actual): void {
+            // Do not create a session if this password was just replaced by another request.
+            $current = $this->one('SELECT password_hash FROM users WHERE id = ? FOR UPDATE', [$user['id']]);
+            if (!$current || !hash_equals($current['password_hash'], $actual)) {
+                throw new CardError(401, '密码已变更，请重新登录。');
+            }
+            if ($user['role'] === 'admin') {
+                $this->audit((int) $user['id'], '登录', '管理后台');
+            }
             $this->execute('DELETE FROM sessions WHERE expires_at <= ?', [$now]);
             if ($oldToken !== null) {
                 $this->deleteToken($oldToken);
@@ -140,14 +180,228 @@ final class CardDb
                 [0]
             );
         });
-        return [$user, $token];
+        return [$this->withAdminRole($user), $token];
+    }
+
+    public function confirmAdminPassword(int $adminId, string $password): void
+    {
+        $user = $this->one("SELECT password_salt, password_hash FROM users WHERE id = ? AND role = 'admin'", [$adminId]);
+        if ($user === null || !hash_equals($user['password_hash'], self::passwordHash($password, $user['password_salt']))) {
+            throw new CardError(403, '管理员密码不正确。');
+        }
+    }
+
+    public function limitAction(string $action, string $remote, string $subject = ''): void
+    {
+        $source = self::sourceBucket($remote);
+        $scopes = ['site' => 'all', 'source' => $source, 'pair' => $source . "\0" . $subject, 'subject' => $subject];
+        $secret = $this->secret('rate_limit_secret');
+        $buckets = [];
+        foreach (self::RATE_LIMITS[$action] as [$scope, $limit, $duration]) {
+            $key = hash_hmac('sha256', "$action:$scope:" . $scopes[$scope], $secret);
+            $buckets[$key] = [$limit, $duration];
+        }
+        ksort($buckets);
+        $now = time();
+        if (random_int(1, 64) === 1) {
+            $this->execute('DELETE FROM security_rate_limits WHERE window_ends <= ? ORDER BY window_ends LIMIT 500', [$now]);
+        }
+        $this->transaction(true, function () use ($buckets, $now): void {
+            foreach ($buckets as $key => [$limit, $duration]) {
+                $this->execute('INSERT INTO security_rate_limits (bucket_key, window_ends, attempt_count) VALUES (UNHEX(?), 0, 0)
+                    ON DUPLICATE KEY UPDATE bucket_key = bucket_key', [$key]);
+                $current = $this->one('SELECT window_ends, attempt_count FROM security_rate_limits
+                    WHERE bucket_key = UNHEX(?) FOR UPDATE', [$key]);
+                $ends = (int) $current['window_ends'];
+                $active = $ends > $now;
+                $attempts = $active ? (int) $current['attempt_count'] : 0;
+                if ($attempts >= $limit) {
+                    throw new CardError(429, '操作次数过多，请稍后再试。', $ends - $now);
+                }
+                $this->execute('UPDATE security_rate_limits SET window_ends = ?, attempt_count = ?
+                    WHERE bucket_key = UNHEX(?)', [$active ? $ends : $now + $duration, $attempts + 1, $key]);
+            }
+        });
+    }
+
+    private static function sourceBucket(string $remote): string
+    {
+        $ip = inet_pton($remote);
+        if ($ip === false) {
+            return 'unknown';
+        }
+        if (str_starts_with($ip, str_repeat(chr(0), 10) . chr(255) . chr(255))) {
+            $ip = substr($ip, 12);
+        }
+        return bin2hex(strlen($ip) === 16 ? substr($ip, 0, 8) : $ip);
+    }
+
+    private function secret(string $key): string
+    {
+        $secret = $this->one('SELECT value FROM settings WHERE `key` = ?', [$key])['value'] ?? null;
+        if ($secret === null) {
+            $this->execute('INSERT IGNORE INTO settings (`key`, value) VALUES (?, ?)', [$key, bin2hex(random_bytes(32))]);
+            $secret = $this->one('SELECT value FROM settings WHERE `key` = ?', [$key])['value'];
+        }
+        return $secret;
     }
 
     public function logout(?string $token): void
     {
         if ($token !== null) {
-            $this->transaction(true, fn () => $this->deleteToken($token));
+            $this->transaction(true, function () use ($token): void {
+                $user = $this->getUser($token);
+                $this->deleteToken($token);
+                if (($user['role'] ?? '') === 'admin') {
+                    $this->audit((int) $user['id'], '退出登录', '管理后台');
+                }
+            });
         }
+    }
+
+    // Always called inside the transaction of the business operation.
+    private function audit(int $adminId, string $action, string $target): void
+    {
+        $this->execute('INSERT INTO admin_operation_logs (admin_id, action, target, created_at) VALUES (?, ?, ?, ?)',
+            [$adminId, $action, $target, self::stamp()]);
+    }
+
+    public function auditPage(int $page, string $actor, string $action): array
+    {
+        return $this->transaction(false, function () use ($page, $actor, $action): array {
+            $from = ' FROM admin_operation_logs l JOIN users u ON u.id=l.admin_id WHERE 1=1';
+            $args = [];
+            if ($actor !== '') {
+                $from .= ' AND u.username=?';
+                $args[] = $actor;
+            }
+            if ($action !== '') {
+                $from .= ' AND l.action=?';
+                $args[] = $action;
+            }
+            $total = (int) $this->one('SELECT COUNT(*) AS n' . $from, $args)['n'];
+            $page = min($page, max(1, (int) ceil($total / 20)));
+            $items = $this->execute('SELECT u.username, l.action, l.target, l.created_at' . $from .
+                ' ORDER BY l.id DESC LIMIT 20 OFFSET ?', [...$args, ($page - 1) * 20])->fetchAll();
+            $actors = $this->execute("SELECT username FROM users WHERE role='admin' ORDER BY username")->fetchAll(PDO::FETCH_COLUMN);
+            $actions = $this->execute('SELECT DISTINCT action FROM admin_operation_logs ORDER BY action')->fetchAll(PDO::FETCH_COLUMN);
+            return compact('items', 'total', 'page', 'actors', 'actions');
+        });
+    }
+
+    private function lockStudentAccount(string $number): ?array
+    {
+        // Match pre-existing mixed-case student numbers just as the login form does.
+        $row = $this->one("SELECT id FROM users WHERE role='student' AND LOWER(username)=?", [$number]);
+        return $row ? $this->one("SELECT id, name, class_name FROM users
+            WHERE id=? AND role='student' AND LOWER(username)=? FOR UPDATE", [$row['id'], $number]) : null;
+    }
+
+    public function issueCode(int $adminId, string $number, string $name, string $class, string $password): array
+    {
+        return $this->transaction(true, function () use ($adminId, $number, $name, $class, $password): array {
+            $this->one('SELECT id FROM users WHERE id = ? FOR UPDATE', [$adminId]);
+            $this->confirmAdminPassword($adminId, $password);
+            $user = $this->lockStudentAccount($number);
+            if (!$user || $user['name'] !== $name || $user['class_name'] !== $class) {
+                throw new CardError(400, '学生资料不匹配，请核对注册时的学号、姓名和班级。');
+            }
+            $code = strtoupper(bin2hex(random_bytes(8)));
+            $this->execute('DELETE FROM password_resets WHERE student_id=?', [$user['id']]);
+            $this->execute('INSERT INTO password_resets (student_id, code_hash, expires_at) VALUES (?, ?, ?)',
+                [$user['id'], hash('sha256', $code, true), time() + 600], [1]);
+            $this->audit($adminId, '签发重置码', '学生账号 #' . $user['id']);
+            return ['code' => $code];
+        });
+    }
+
+    // Lock the account first in every password flow. Revoke all sessions and codes together.
+    private function replacePassword(int $id, string $password): void
+    {
+        $salt = random_bytes(16);
+        $this->execute('UPDATE users SET password_salt=?, password_hash=? WHERE id=?',
+            [$salt, self::passwordHash($password, $salt), $id], [0, 1]);
+        $this->execute('DELETE FROM sessions WHERE user_id=?', [$id]);
+        $this->execute('DELETE FROM password_resets WHERE student_id=?', [$id]);
+    }
+
+    public function resetStudentPassword(string $number, string $code, string $password): void
+    {
+        $this->transaction(true, function () use ($number, $code, $password): void {
+            $user = $this->lockStudentAccount($number);
+            $reset = $this->one('SELECT code_hash, expires_at FROM password_resets WHERE student_id=? FOR UPDATE',
+                [$user['id'] ?? 0]);
+            if (!$reset || $reset['expires_at'] <= time() || !hash_equals($reset['code_hash'], hash('sha256', $code, true))) {
+                throw new CardError(400, '学号或重置码不正确，或重置码已过期。');
+            }
+            $this->replacePassword((int) $user['id'], $password);
+        });
+    }
+
+    public function changePassword(int $id, string $current, string $password): void
+    {
+        $this->transaction(true, function () use ($id, $current, $password): void {
+            $row = $this->one('SELECT role, password_salt, password_hash FROM users WHERE id=? FOR UPDATE', [$id]);
+            if (!$row || !hash_equals($row['password_hash'], self::passwordHash($current, $row['password_salt']))) {
+                throw new CardError(403, '当前密码不正确。');
+            }
+            if ($current === $password) {
+                throw new CardError(400, '新密码不能与当前密码相同。');
+            }
+            $this->replacePassword($id, $password);
+            if ($row['role'] === 'admin') {
+                $this->audit($id, '修改密码', '本人账号');
+            }
+        });
+    }
+
+    public function announcementPage(bool $manage, int $page): array
+    {
+        return $this->transaction(false, function () use ($manage, $page): array {
+            $from = ' FROM announcements' . ($manage ? '' : " WHERE status='published'");
+            $fields = 'id, title, body, pinned, published_at' . ($manage ? ', status, version, updated_at' : '');
+            $order = $manage ? 'updated_at DESC, id DESC' : 'pinned DESC, published_at DESC, id DESC';
+            $total = (int) $this->one('SELECT COUNT(*) AS n' . $from)['n'];
+            $page = min($page, max(1, (int) ceil($total / 10)));
+            $items = $this->execute("SELECT $fields $from ORDER BY $order LIMIT 10 OFFSET ?", [($page - 1) * 10])->fetchAll();
+            return compact('items', 'total', 'page');
+        });
+    }
+
+    public function saveAnnouncement(int $adminId, int $id, int $version, string $status, string $title, string $body, bool $pinned): array
+    {
+        return $this->transaction(true, function () use ($adminId, $id, $version, $status, $title, $body, $pinned): array {
+            $now = self::stamp();
+            $published = $status === 'published' ? $now : null;
+            $values = [$title, $body, $status, (int) $pinned, $adminId, $now, $published];
+            if ($id === 0 && $version === 0 && $status !== 'withdrawn') {
+                $this->execute('INSERT INTO announcements (title, body, status, pinned, updated_by, updated_at, published_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)', $values);
+                $id = (int) $this->pdo->lastInsertId();
+            } else {
+                $old = $this->one('SELECT status, version FROM announcements WHERE id=? FOR UPDATE', [$id]);
+                if (!$old || (int) $old['version'] !== $version) {
+                    throw new CardError(409, '公告已变更，请刷新后重新编辑。');
+                }
+                if (($old['status'] === 'published' && $status === 'draft') ||
+                    ($old['status'] !== 'published' && $status === 'withdrawn')) {
+                    throw new CardError(400, '请先检查公告的发布状态。');
+                }
+                if ($status === 'withdrawn') {
+                    $this->execute("UPDATE announcements SET status='withdrawn', updated_by=?, updated_at=?, version=version+1 WHERE id=?",
+                        [$adminId, $now, $id]);
+                } else {
+                    $this->execute('UPDATE announcements SET title=?, body=?, status=?, pinned=?, updated_by=?, updated_at=?,
+                        published_at=?, version=version+1 WHERE id=?', [...$values, $id]);
+                }
+            }
+            $action = match ($status) {
+                'draft' => '保存草稿', 'withdrawn' => '撤下公告',
+                'published' => ($old['status'] ?? '') === 'published' ? '更新公告' : '发布公告',
+            };
+            $this->audit($adminId, $action, "公告 #$id · 第" . ($version + 1) . '版');
+            return ['id' => $id];
+        });
     }
 
     public function dashboard(int $studentId): array
@@ -169,9 +423,9 @@ final class CardDb
         });
     }
 
-    public function applications(string $status, string $query): array
+    public function applications(string $status, string $query, int $page = 1, int $size = 20): array
     {
-        return $this->transaction(false, function () use ($status, $query): array {
+        return $this->transaction(false, function () use ($status, $query, $page, $size): array {
             $cutoff = self::overdueCutoff();
             $conditions = [];
             $params = [];
@@ -200,8 +454,10 @@ final class CardDb
             }
             $where = $conditions === [] ? '' : 'WHERE ' . implode(' AND ', $conditions);
             $counts = array_fill_keys(self::STATES, 0);
-            foreach ($this->execute('SELECT status, COUNT(*) AS total FROM applications GROUP BY status') as $row) {
+            $lastId = 0;
+            foreach ($this->execute('SELECT status, COUNT(*) AS total, MAX(id) AS last_id FROM applications GROUP BY status') as $row) {
                 $counts[$row['status']] = (int) $row['total'];
+                $lastId = max($lastId, (int) $row['last_id']);
             }
             $counts = ['all' => array_sum($counts)] + $counts;
             $counts['overdue'] = (int) $this->execute(
@@ -213,7 +469,102 @@ final class CardDb
             $counts['feedback_pending'] = (int) $this->execute(
                 'SELECT COUNT(*) FROM application_feedback WHERE reply IS NULL'
             )->fetchColumn();
-            return ['applications' => $this->loadApplications($where, $params, $cutoff), 'counts' => $counts];
+            $total = $where === '' ? $counts['all']
+                : (int) $this->execute("SELECT COUNT(*) FROM applications $where", $params)->fetchColumn();
+            $pages = max(1, (int) ceil($total / $size));
+            $page = min($pages, $page);
+            $offset = ($page - 1) * $size;
+            // Only fetch the list fields. Events, comments and receipts belong in the detail endpoint.
+            $rows = $this->execute("SELECT id, number, student_name, student_no, class_name, reason, (phone <> '') AS phone,
+                description, status, created_at, (" . $this->overdueSql() . ") AS overdue,
+                " . self::RESCHEDULE_PENDING_SQL . " AS pending_change,
+                " . self::FEEDBACK_PENDING_SQL . " AS pending_reply
+                FROM applications $where ORDER BY id DESC LIMIT ? OFFSET ?",
+                [$cutoff, ...$params, $size, $offset])->fetchAll();
+            foreach ($rows as &$row) {
+                $row['overdue'] = (bool) $row['overdue'];
+                $row['reschedule'] = $row['pending_change'] ? ['status' => 'pending'] : null;
+                $row['feedback'] = $row['pending_reply'] ? ['replied_at' => null] : null;
+                unset($row['pending_change'], $row['pending_reply']);
+            }
+            unset($row);
+            return [
+                'applications' => $rows,
+                'pagination' => compact('page', 'size', 'total', 'pages'),
+                'counts' => $counts,
+                'clear_through' => (string) $lastId,
+            ];
+        });
+    }
+
+    public function statistics(): array
+    {
+        return $this->transaction(false, function (): array {
+            $now = self::chinaNow();
+            $today = $now->format('Y-m-d');
+            $start = $now->modify('-29 days');
+            $daily = [];
+            for ($day = $start; $day <= $now; $day = $day->modify('+1 day')) {
+                $date = $day->format('Y-m-d');
+                $daily[$date] = ['date' => $date, 'received' => 0, 'completed' => 0];
+            }
+            $states = array_fill_keys(self::STATES, 0);
+            foreach ($this->execute('SELECT status, COUNT(*) AS n FROM applications GROUP BY status') as $row) {
+                $states[$row['status']] = (int) $row['n'];
+            }
+            $total = array_sum($states);
+            $dates = $this->execute("SELECT LEFT(created_at,10) AS day, COUNT(*) AS n FROM applications
+                WHERE created_at >= ? GROUP BY LEFT(created_at,10)", [$start->format('Y-m-d')]);
+            foreach ($dates as $row) {
+                if (isset($daily[$row['day']])) $daily[$row['day']]['received'] = (int) $row['n'];
+            }
+            $dates = $this->execute("SELECT LEFT(created_at,10) AS day, COUNT(*) AS n FROM application_events
+                WHERE kind = 'complete' AND created_at >= ? GROUP BY LEFT(created_at,10)", [$start->format('Y-m-d')]);
+            foreach ($dates as $row) {
+                if (isset($daily[$row['day']])) $daily[$row['day']]['completed'] = (int) $row['n'];
+            }
+            $duration = $this->one("SELECT AVG(TIMESTAMPDIFF(SECOND, REPLACE(a.created_at,'T',' '),
+                REPLACE(e.created_at,'T',' '))) AS seconds FROM applications a
+                JOIN application_events e ON a.id=e.application_id AND e.kind='complete'
+                WHERE a.status='completed' AND e.created_at >= a.created_at")['seconds'];
+            $ratings = $this->one('SELECT COUNT(*) AS n, AVG(rating) AS score, AVG(rating >= 4) AS satisfied FROM application_feedback');
+            return [
+                'today' => $daily[$today]['received'],
+                'month' => (int) $this->execute('SELECT COUNT(*) FROM applications WHERE created_at >= ? AND created_at < ?',
+                    [$now->format('Y-m-01'), $now->modify('first day of next month')->format('Y-m-01')])->fetchColumn(),
+                'daily' => array_values($daily), 'states' => $states, 'total' => $total,
+                'completion' => $total ? round(100 * $states['completed'] / $total, 1) : null,
+                'hours' => $duration === null ? null : round((float) $duration / 3600, 1),
+                'ratings' => (int) $ratings['n'],
+                'score' => $ratings['n'] ? round((float) $ratings['score'], 2) : null,
+                'satisfaction' => $ratings['n'] ? round(100 * $ratings['satisfied'], 1) : null,
+                'updated' => self::stamp($now),
+            ];
+        });
+    }
+
+    public function clearApplications(int $adminId, int $through, int $expectedCount): int
+    {
+        return $this->transaction(true, function () use ($adminId, $through, $expectedCount): int {
+            // Lock the confirmed requests before removing their dependent rows.
+            $rows = $this->execute('SELECT id FROM applications WHERE id <= ? ORDER BY id FOR UPDATE', [$through]);
+            $count = count($rows->fetchAll(PDO::FETCH_COLUMN));
+            $rows->closeCursor();
+            if ($count === 0) {
+                return 0;
+            }
+            if ($count !== $expectedCount) {
+                throw new CardError(409, '申请数量已变化，请刷新列表后重新确认。');
+            }
+            foreach (['notifications', 'reschedule_requests', 'application_feedback', 'application_events'] as $table) {
+                $this->execute("DELETE FROM $table WHERE application_id <= ?", [$through]);
+            }
+            $cleared = $this->execute('DELETE FROM applications WHERE id <= ?', [$through])->rowCount();
+            if ($cleared !== $count) {
+                throw new CardError(409, '申请数量已变化，请刷新列表后重新确认。');
+            }
+            $this->audit($adminId, '清空工作台', "共 $cleared 份 · 截至 #$through");
+            return $cleared;
         });
     }
 
@@ -222,19 +573,127 @@ final class CardDb
         return $this->transaction(false, fn (): array => $this->loadApplication($id, $studentId));
     }
 
+    // The active list and the upload in progress share a single versioned control row.
+    private function rosterState(string $lock = ''): array
+    {
+        $row = $this->one("SELECT value FROM settings WHERE `key` = 'registration_roster' " . $lock);
+        return $row ? json_decode($row['value'], true, 16, JSON_THROW_ON_ERROR)
+            : ['enabled' => false, 'count' => 0, 'version' => 0];
+    }
+
+    private function saveRosterState(array $state): void
+    {
+        $this->execute("UPDATE settings SET value = ? WHERE `key` = 'registration_roster'",
+            [json_encode($state, JSON_THROW_ON_ERROR)]);
+    }
+
+    public function rosterStatus(): array
+    {
+        $state = $this->rosterState();
+        unset($state['upload']);
+        return $state;
+    }
+
+    public function configureRoster(int $adminId, int $version, string $action, int $total): array
+    {
+        return $this->transaction(true, function () use ($adminId, $version, $action, $total): array {
+            $this->execute("INSERT IGNORE INTO settings (`key`, value) VALUES ('registration_roster', ?)",
+                [json_encode(['enabled' => false, 'count' => 0, 'version' => 0], JSON_THROW_ON_ERROR)]);
+            $state = $this->rosterState('FOR UPDATE');
+            if ($version !== $state['version']) {
+                throw new CardError(409, '名单已变更，请重新打开学籍名单。');
+            }
+            $this->execute('DELETE FROM student_roster WHERE staged = 1');
+            unset($state['upload']);
+            if ($action === 'import') {
+                $token = bin2hex(random_bytes(24));
+                $state['upload'] = ['token' => $token, 'admin' => $adminId, 'expires' => time() + 900,
+                    'total' => $total, 'offset' => 0];
+                $this->saveRosterState($state);
+                return ['token' => $token];
+            }
+            if ($action === 'enable' && !$state['count']) {
+                throw new CardError(409, '请先导入学校授权的完整名单。');
+            }
+            $state['enabled'] = $action === 'enable';
+            $this->audit($adminId, $state['enabled'] ? '启用学籍核验' : '停用学籍核验', '学生注册');
+            $state['version']++;
+            $this->saveRosterState($state);
+            return $state;
+        });
+    }
+
+    private static function rosterKeys(string $secret, string $number, string $name, string $class): array
+    {
+        return [hash_hmac('sha256', "id\0$number", $secret, true),
+            hash_hmac('sha256', "profile\0$number\0$name\0$class", $secret, true)];
+    }
+
+    public function importRosterRows(int $adminId, string $token, int $offset, array $rows): array
+    {
+        return $this->transaction(true, function () use ($adminId, $token, $offset, $rows): array {
+            $state = $this->rosterState('FOR UPDATE');
+            $upload = $state['upload'] ?? null;
+            if (!$upload || $upload['admin'] !== $adminId || !hash_equals($upload['token'], $token)
+                || $upload['expires'] < time() || $upload['offset'] !== $offset
+                || $offset + count($rows) > $upload['total']) {
+                throw new CardError(409, '导入进度已变化或超时，请重新导入完整文件。');
+            }
+            $secret = $this->secret('roster_secret');
+            foreach ($rows as $row) {
+                try {
+                    $this->execute('INSERT INTO student_roster (staged, student_key, profile_key) VALUES (1, ?, ?)',
+                        self::rosterKeys($secret, ...$row), [0, 1]);
+                } catch (PDOException $e) {
+                    if ((int) ($e->errorInfo[1] ?? 0) === 1062) {
+                        throw new CardError(400, '第 ' . ($offset + 2) . ' 行学号重复，请修改后重新导入。');
+                    }
+                    throw $e;
+                }
+                $offset++;
+            }
+            if ($offset < $upload['total']) {
+                $state['upload']['offset'] = $offset;
+                $this->saveRosterState($state);
+                return ['received' => $offset];
+            }
+            // Switch only on a complete, validated upload. Existing accounts are independent.
+            $this->execute('DELETE FROM student_roster WHERE staged = 0');
+            $this->execute('UPDATE student_roster SET staged = 0 WHERE staged = 1');
+            unset($state['upload']);
+            $state['count'] = $offset;
+            $this->audit($adminId, '更新学籍名单', "$offset 条记录");
+            $state['version']++;
+            $this->saveRosterState($state);
+            return $state;
+        });
+    }
+
     public function registerStudent(string $studentNo, string $name, string $className, string $password): void
     {
-        if ($this->one('SELECT id FROM users WHERE LOWER(username) = ?', [$studentNo])) {
-            throw new CardError(409, '该联院学号已注册，请直接登录。');
-        }
-        try {
-            $this->addUser($studentNo, $name, 'student', $password, '', $className);
-        } catch (PDOException $error) {
-            if ((int) ($error->errorInfo[1] ?? 0) === 1062) {
-                throw new CardError(409, '该联院学号已注册，请直接登录。');
+        $this->transaction(true, function () use ($studentNo, $name, $className, $password): void {
+            $enabled = $this->rosterState('LOCK IN SHARE MODE')['enabled'];
+            $error = $enabled ? '暂时无法注册。请核对学号、姓名和班级，已注册请直接登录，仍有问题请联系学校。'
+                : '该联院学号已注册，请直接登录。';
+            if ($enabled) {
+                $keys = self::rosterKeys($this->secret('roster_secret'), $studentNo, $name, $className);
+                if (!$this->one('SELECT 1 FROM student_roster WHERE staged = 0 AND student_key = ? AND profile_key = ?',
+                    $keys, [0, 1])) {
+                    throw new CardError(409, $error);
+                }
             }
-            throw $error;
-        }
+            if ($this->one('SELECT id FROM users WHERE LOWER(username) = ?', [$studentNo])) {
+                throw new CardError(409, $error);
+            }
+            try {
+                $this->addUser($studentNo, $name, 'student', $password, '', $className);
+            } catch (PDOException $e) {
+                if ((int) ($e->errorInfo[1] ?? 0) === 1062) {
+                    throw new CardError(409, $error);
+                }
+                throw $e;
+            }
+        });
     }
 
     public function latestStatus(int $studentId): ?string
@@ -339,6 +798,48 @@ final class CardDb
         return null;
     }
 
+    public function modelStatus(): array
+    {
+        $ready = DeepSeek::ready() && $this->initialMode() === 'production';
+        $configured = $this->one("SELECT 1 FROM settings WHERE `key`='deepseek_token'") !== null;
+        return ['ready' => $ready, 'enabled' => $ready && $configured, 'configured' => $configured];
+    }
+
+    public function configureModel(int $adminId, ?string $key): array
+    {
+        $encrypted = $key === null ? null : DeepSeek::verifyAndSeal($key);
+        return $this->transaction(true, function () use ($adminId, $encrypted): array {
+            if ($encrypted === null) {
+                $this->execute("DELETE FROM settings WHERE `key`='deepseek_token'");
+            } else {
+                $this->execute("INSERT INTO settings (`key`, value) VALUES ('deepseek_token', ?)
+                    ON DUPLICATE KEY UPDATE value = ?", [$encrypted, $encrypted]);
+            }
+            $this->audit($adminId, $encrypted === null ? '关闭智能客服' : '配置智能客服', 'DeepSeek');
+            return $this->modelStatus();
+        });
+    }
+
+    // Run inference before acquiring any database locks. Recheck human hand-off inside the transaction.
+    private function modelAnswer(string $visitorHash, string $source, string $body): ?string
+    {
+        if (!DeepSeek::eligible($body) || !DeepSeek::ready() || $this->initialMode() !== 'production') {
+            return null;
+        }
+        $token = $this->one("SELECT value FROM settings WHERE `key`='deepseek_token'")['value'] ?? null;
+        if (!$token || $this->one('SELECT 1 FROM support_conversations WHERE visitor_hash=? AND human_requested=1', [$visitorHash])) {
+            return null;
+        }
+        try {
+            $this->limitAction('model_call', $source, $visitorHash);
+            $index = DeepSeek::classify($token, $body, array_column(self::SUPPORT_FAQ, 0));
+            return $index === null ? null : '【DeepSeek 辅助】' . self::SUPPORT_FAQ[$index][2];
+        } catch (Throwable $e) {
+            error_log('Campus card: model unavailable, handing off to staff (' . get_class($e) . ')');
+            return null;
+        }
+    }
+
     public function supportForVisitor(string $visitor): array
     {
         return $this->transaction(false, function () use ($visitor): array {
@@ -348,7 +849,7 @@ final class CardDb
             if ($chat && (int) $chat['human_requested'] === 1) {
                 return $history + ['mode' => (int) $chat['awaiting_reply'] === 1 ? 'waiting' : 'human', 'questions' => []];
             }
-            return $history + ['mode' => 'bot', 'questions' => array_column(array_slice(self::SUPPORT_FAQ, 0, 4), 0)];
+            return $history + ['mode' => 'bot', 'ai_available' => $this->modelStatus()['enabled'], 'questions' => array_column(array_slice(self::SUPPORT_FAQ, 0, 4), 0)];
         });
     }
 
@@ -371,20 +872,19 @@ final class CardDb
         return $this->supportHistory($id);
     }
 
-    public function sendSupportMessage(string $visitor, string $source, ?string $body): void
+    public function sendSupportMessage(string $visitor, string $source, ?string $body, bool $allowModel = false): void
     {
         $visitorHash = hash('sha256', $visitor);
-        $secret = $this->one("SELECT value FROM settings WHERE `key` = 'support_source_secret'")['value'] ?? null;
-        if ($secret === null) {
-            $this->execute("INSERT IGNORE INTO settings (`key`, value) VALUES ('support_source_secret', ?)", [bin2hex(random_bytes(32))]);
-            $secret = $this->one("SELECT value FROM settings WHERE `key` = 'support_source_secret'")['value'];
+        $suggestion = $body === null ? null : self::supportAutoReply($body);
+        if ($body !== null && $suggestion === null && $allowModel) {
+            $suggestion = $this->modelAnswer($visitorHash, $source, $body);
         }
-        $sourceKey = hash_hmac('sha256', $source, $secret);
+        $sourceKey = hash_hmac('sha256', $source, $this->secret('support_source_secret'));
         if ((int) $this->execute('SELECT GET_LOCK(?, ?)', [$sourceKey, self::BUSY_TIMEOUT])->fetchColumn() !== 1) {
             throw new CardError(503, '客服暂时繁忙，请稍后重试。');
         }
         try {
-            $this->transaction(true, function () use ($visitorHash, $sourceKey, $body): void {
+            $this->transaction(true, function () use ($visitorHash, $sourceKey, $body, $suggestion): void {
                 $now = self::chinaNow();
                 $stamp = self::stamp($now);
                 $chat = $this->one('SELECT id, human_requested FROM support_conversations WHERE visitor_hash = ? FOR UPDATE',
@@ -414,7 +914,7 @@ final class CardDb
                 }
                 $answer = null;
                 if (!$human) {
-                    $answer = $body === null ? null : self::supportAutoReply($body);
+                    $answer = $suggestion;
                     if ($answer === null) {
                         $this->execute('UPDATE support_conversations SET human_requested = 1 WHERE id = ?', [$id]);
                         $answer = '已转人工客服。客服可以看到前面的对话，你也可以继续补充问题。请稍后回到这里查看回复。';
@@ -437,6 +937,7 @@ final class CardDb
                 throw new CardError(404, '该人工会话不存在。');
             }
             $this->storeSupportMessage($id, $adminId, $body, self::stamp());
+            $this->audit($adminId, '回复咨询', "会话 #$id");
         });
     }
 
@@ -487,7 +988,14 @@ final class CardDb
             }
             $now = self::chinaNow();
             $this->applyChange($appId, $actorId, $operation, self::stamp($now), $details, true, self::overdueCutoff($now));
-            return $this->loadApplication($appId, null, self::overdueCutoff($now));
+            $action = match ($operation) {
+                'review' => $details['decision'] === 'approve' ? '通过申请' : '驳回申请',
+                'schedule' => '安排取卡', 'complete' => '确认领取', 'close' => '关闭申请',
+                'decline-reschedule' => '拒绝改期', 'respond-feedback' => '回复评价',
+            };
+            $application = $this->loadApplication($appId, null, self::overdueCutoff($now));
+            $this->audit($actorId, $action, $application['number']);
+            return $application;
         });
     }
 

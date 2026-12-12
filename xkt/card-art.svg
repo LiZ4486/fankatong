@@ -1,43 +1,127 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 224" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 760 320" fill="none">
   <defs>
-    <linearGradient id="cardGrad" x1="106" y1="59" x2="277" y2="167" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#3a75cc"/>
-      <stop offset="100%" stop-color="#22529a"/>
+    <linearGradient id="mist">
+      <stop stop-color="white" stop-opacity="0"/><stop offset=".3" stop-color="white"/>
     </linearGradient>
-    <linearGradient id="chipGrad" x1="124" y1="104" x2="153" y2="126" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#eef5ff"/>
-      <stop offset="100%" stop-color="#cfe0fa"/>
+    <mask id="fade"><rect width="760" height="320" fill="url(#mist)"/></mask>
+    <linearGradient id="card" x2=".85" y2="1">
+      <stop stop-color="#51b3ff"/><stop offset=".45" stop-color="#2878fb"/><stop offset="1" stop-color="#1340cf"/>
     </linearGradient>
-  </defs>
-  <path d="M91 191a103 103 0 0 1 81-155h69a90 90 0 0 1 72 143 73 73 0 0 1-54 27H134c-19 0-34-2-43-15Z" fill="#e6effb"/>
-  <circle cx="321" cy="48" r="12" fill="#edf4fc"/>
-  <circle cx="84" cy="156" r="5" fill="#9bc0ee"/>
-  <g stroke="#7aa8e4" stroke-width="2" stroke-linecap="round">
-    <path d="M80 80v14m-7-7h14m234 34v11m-5.5-5.5h11"/>
-    <path d="M109 37v8m-4-4h8" opacity=".6"/>
-  </g>
-  <g transform="rotate(9 208 109)">
-    <rect x="126" y="58" width="171" height="108" rx="13" fill="#fff" stroke="#d1e0f4" stroke-width="2"/>
-    <path d="M148 138h124m-123 8h52" stroke="#dce7f7" stroke-width="3" stroke-linecap="round"/>
-  </g>
-  <g transform="rotate(-9 196 114)">
-    <rect x="106" y="59" width="171" height="108" rx="13" fill="#1b3f78" opacity=".15" transform="translate(0 7)"/>
-    <rect x="106" y="59" width="171" height="108" rx="13" fill="url(#cardGrad)"/>
-    <path d="M191 166h74a12 12 0 0 0 12-12v-49c-35 1-67 25-86 61Z" fill="#1c498d" opacity=".65"/>
-    <path d="M212 165c14-21 41-39 63-41m-50 42c15-16 33-25 50-28" stroke="#9ec4f6" opacity=".65" stroke-width="1.5"/>
-    <g stroke="#edf4ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <rect x="123" y="74" width="17" height="12" rx="3"/>
-      <path d="M123 79h17m-13 3h3m15-2h31"/>
+    <linearGradient id="rim" x2=".3" y2="1">
+      <stop stop-color="white"/><stop offset="1" stop-color="#77c6ff"/>
+    </linearGradient>
+    <linearGradient id="gold" x2=".8" y2="1">
+      <stop stop-color="#fffbd2"/><stop offset=".5" stop-color="#ffe091"/><stop offset="1" stop-color="#f4b753"/>
+    </linearGradient>
+    <linearGradient id="foliage" x2=".2" y2="1">
+      <stop stop-color="#80e0c7"/><stop offset="1" stop-color="#248ba7"/>
+    </linearGradient>
+    <linearGradient id="land" x2="1" y2=".1">
+      <stop stop-color="#b7e9fc"/><stop offset="1" stop-color="#60b6e7"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" width="170%" y="-40%" height="200%">
+      <feDropShadow dx="2" dy="14" stdDeviation="11" flood-color="#084690" flood-opacity=".28"/>
+    </filter>
+    <clipPath id="face"><rect width="255" height="156" rx="16"/></clipPath>
+    <pattern id="windows" width="20" height="25" patternUnits="userSpaceOnUse">
+      <path d="M2 1h14v16H2z" fill="#77b8ea"/><path d="M2 1h14v3H5v13H2z" fill="#559be0"/>
+      <path d="M9 2v15M2 7h14" stroke="white" opacity=".7"/>
+    </pattern>
+    <g id="wing">
+      <rect width="162" height="86" fill="#f7fcff"/>
+      <path fill="url(#windows)" d="M9 0h144v75H9z"/>
+      <path d="M0 20h162M0 45h162M0 70h162" stroke="#c2e5ff" stroke-width="4"/>
+      <path fill="#479ce0" d="M-6 -5h175L152 -19H11z"/>
+      <path fill="#2875c4" d="M-6 -5h175v4H-6z"/>
     </g>
-    <rect x="124" y="104" width="29" height="22" rx="5" fill="url(#chipGrad)"/>
-    <path d="M134 104v22m9-22v22m-19-14h29m-29 6h29" stroke="#7da4d8" opacity=".75"/>
-    <path d="M125 144h19m6 0h19m6 0h19" stroke="#e8f1ff" stroke-width="3" stroke-linecap="round"/>
+    <g id="tree">
+      <path fill="url(#foliage)" d="M0 0C-26 0-15-53 0-53S25 0 0 0"/>
+      <path d="M0 13v-48m0 28 8-11M0-16l-7-8" stroke="#207c9e" stroke-width="2" stroke-linecap="round"/>
+    </g>
+    <path id="cloud" d="M0 0q2-13 22-12a25 25 0 0 1 48 3q22-6 28 9z" fill="white"/>
+    <path id="twinkle" d="M0-13Q1-1 11 0 1 1 0 13-1 1-11 0-1-1 0-13Z" fill="white"/>
+  </defs>
+  <g mask="url(#fade)">
+    <circle cx="579" cy="152" r="124" fill="white" opacity=".27"/>
+    <g opacity=".75">
+      <use xlink:href="#cloud" transform="translate(167 157) scale(.85)"/>
+      <use xlink:href="#cloud" transform="translate(458 95) scale(1.2)"/>
+      <use xlink:href="#cloud" transform="translate(654 61) scale(1.3)"/>
+    </g>
+    <path d="M0 282Q90 253 137 257C189 223 220 216 304 227L451 210Q550 177 610 194Q732 135 770 149V330H0" fill="#a2d7fa"/>
+    <path d="M0 286Q86 227 258 254T550 217Q636 168 760 186V320H0" fill="#8fc9f0"/>
+    <g opacity=".85">
+      <use xlink:href="#wing" transform="translate(207 241) scale(.68)"/>
+      <use xlink:href="#wing" transform="translate(347 226) scale(.85)"/>
+      <use xlink:href="#tree" transform="translate(220 273) scale(.85)"/>
+      <use xlink:href="#tree" transform="translate(236 275) scale(.6)"/>
+    </g>
+    <use xlink:href="#wing" transform="translate(452 205) scale(.93)"/>
+    <use xlink:href="#wing" transform="translate(632 198)"/>
+    <path fill="#d3ebff" d="M578 162h93v123h-93z"/>
+    <path fill="#fff" d="M578 162h71v123h-71z"/>
+    <path fill="#b4dafe" d="M649 163h22v122h-22z"/>
+    <path fill="#619fd9" d="M655 185h9v55h-9z"/>
+    <path fill="#3484d1" d="m570 165 21-23h64l23 23z"/>
+    <path fill="#f8fdff" d="M586 165v-54h54v54z"/>
+    <path fill="#b5dafe" d="M640 111h11v54h-11z"/>
+    <path d="M613 86V54" stroke="#417ac4" stroke-width="2"/>
+    <path d="M614 54c11-5 18 6 30 1v14c-13 5-18-5-30-1" fill="#ff786d"/>
+    <path fill="#398de0" d="M579 111l34-30 45 30z"/>
+    <path fill="#2066bc" d="m613 81 45 30h-11zM579 111h79v5h-79z"/>
+    <circle cx="613" cy="138" r="16.5" fill="#fff" stroke="#458bce" stroke-width="3"/>
+    <path d="M613 127v11l8 4" stroke="#2373bc" stroke-width="2.5" stroke-linecap="round"/>
+    <path d="M573 169h101m-98 8h96" stroke="#8fc5f2" stroke-width="5"/>
+    <path fill="#539ade" d="M587 189h54v75h-54z"/>
+    <path d="M594 189v70m13-70v70m13-70v70m13-70v70" stroke="#f1faff" stroke-width="6"/>
+    <path d="M574 247h78v22h-78z" fill="#e1f3ff"/>
+    <path d="M573 247h80" stroke="#81bae9" stroke-width="5"/>
+    <g>
+      <use xlink:href="#tree" transform="translate(477 265) scale(.9)"/>
+      <use xlink:href="#tree" transform="translate(511 267) scale(1 1.25)"/>
+      <use xlink:href="#tree" transform="translate(554 263) scale(.86)"/>
+      <use xlink:href="#tree" transform="translate(691 252) scale(.94 1.35)"/>
+      <use xlink:href="#tree" transform="translate(734 254) scale(1.46 1.86)"/>
+    </g>
+    <path d="M0 294C240 227 290 307 527 268S688 251 760 252V320H0" fill="#8cdace"/>
+    <path d="M0 298C297 246 419 333 760 242V320H0" fill="url(#land)"/>
+    <path d="M150 320Q294 284 513 290T760 264V320Z" fill="#d2efff"/>
+    <path d="M392 320C530 276 647 336 760 254V320" fill="#94d2fa"/>
+    <path d="M610 320Q643 293 684 294Q701 254 741 267Q745 249 760 237V320" fill="url(#foliage)"/>
+    <path d="M704 320q2-39 36-44l-23 38q20-25 49-21v27" fill="#2b94b1"/>
   </g>
-  <g transform="rotate(5 280 161)">
-    <rect x="240" y="144" width="88" height="38" rx="9" fill="#17386b" opacity=".12" transform="translate(0 4)"/>
-    <rect x="240" y="144" width="88" height="38" rx="9" fill="#fff" stroke="#d9e5f5"/>
-    <circle cx="259" cy="163" r="8.5" fill="#2c64b7"/>
-    <path d="m255.5 163 2.4 2.5 4.5-4.7" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M275 158.5h33m-33 9h22" stroke="#9eb4d4" stroke-width="2" stroke-linecap="round"/>
+  <!-- Folded paper plane and flight path -->
+  <path d="M83 194C183 212 241 138 196 131S135 200 289 129" stroke="#64a7f5" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 7"/>
+  <g transform="translate(138 54) rotate(-10)">
+    <path d="M0 10 76 0 25 29z" fill="#fff"/>
+    <path d="M25 29 76 0 32 46z" fill="#539af1"/>
+    <path d="M32 46 36 31 76 0z" fill="#2471d1"/>
+    <path d="M36 31 76 0 56 50Z" fill="white"/>
   </g>
+  <g transform="rotate(-12 383 150) translate(256 72)" filter="url(#shadow)">
+    <rect y="5" width="255" height="156" rx="16" fill="#1d57b9"/>
+    <rect width="255" height="156" rx="16" fill="url(#card)"/>
+    <g clip-path="url(#face)">
+      <path d="M29 158Q102 139 137 70T257 -15V160" fill="#74e2ff" opacity=".16"/>
+      <path d="M83 161C148 124 163 58 255 66V160" fill="#1636c1" opacity=".36"/>
+      <path d="M104 161C189 139 192 84 260 91V160" fill="#6bc8ff" opacity=".23"/>
+      <g stroke="white" stroke-width="1.4" opacity=".62">
+        <path d="M128 141h115m-107 0v-29h32v28m37 0v-28h32v28m-69 0v-34l19-13 18 13v34m-43-33h49m-39 4h29m-29 24h29m-23-20v16m9-16v16m9-16v16M143 118h18m-18 6h18m-18 6h18m51-12h18m-18 6h18m-18 6h18"/>
+      </g>
+    </g>
+    <rect width="255" height="156" rx="16" stroke="url(#rim)" stroke-width="1.5"/>
+    <g fill="white" font-family="Microsoft YaHei, sans-serif">
+      <text x="21" y="34" font-size="18" font-weight="bold" letter-spacing="2">校园饭卡</text>
+      <text x="22" y="49" font-family="Arial,sans-serif" font-weight="bold" font-size="8" letter-spacing="2">CAMPUS CARD</text>
+    </g>
+    <g stroke="#fff" stroke-linecap="round" stroke-width="2.7">
+      <path d="M211 27q3 4 0 8m6-12q6 8 0 16m6-20q9 12 0 24m6-28q12 16 0 32"/>
+      <path d="M24 130h78" stroke-dasharray=".3 6" stroke-width="4"/>
+    </g>
+    <rect x="22" y="72" width="37" height="28" rx="5" fill="url(#gold)" stroke="#fff5cf"/>
+    <path d="M22 81h11l5-9m-16 19h11l5 9m-5-19v10h14V81H33m14 0-4-9m4 9h12M47 91l-5 9m5-9h12" stroke="#c68c37" stroke-width="1.2"/>
+  </g>
+  <use xlink:href="#twinkle" transform="translate(236 197) scale(.85)"/>
+  <use xlink:href="#twinkle" transform="translate(526 60)"/>
+  <use xlink:href="#twinkle" transform="translate(541 76) scale(.45)"/>
 </svg>

@@ -12,6 +12,7 @@ $activeConfig = __DIR__ . '/mysql.local.php';
 $stagedConfig = __DIR__ . '/mysql.next.php';
 $tables = ['settings', 'users', 'sessions', 'applications', 'application_events',
     'notifications', 'reschedule_requests', 'application_feedback', 'support_conversations', 'support_messages'];
+$mysqlTables = [...$tables, 'security_rate_limits', 'student_roster', 'password_resets', 'admin_operation_logs', 'announcements'];
 $binaryColumns = ['password_salt', 'password_hash', 'token_hash'];
 
 function quoteIdentifier(string $name): string
@@ -43,7 +44,7 @@ try {
     $config = require $stagedConfig;
     $stage = '检查 MySQL 目标库';
     $mysql = CardDb::connectMysql($config);
-    if (array_diff($mysql->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN), $tables)) {
+    if (array_diff($mysql->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN), $mysqlTables)) {
         throw new RuntimeException('目标库含有其他数据表，已停止切换。');
     }
 
@@ -112,7 +113,7 @@ try {
         $mysql->exec($ddl);
     }
     $engines = $mysql->query('SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()')->fetchAll(PDO::FETCH_COLUMN);
-    if (count($engines) !== count($tables) || array_unique($engines) !== ['InnoDB']) {
+    if (count($engines) !== count($mysqlTables) || array_unique($engines) !== ['InnoDB']) {
         throw new RuntimeException('目标库表结构或存储引擎不符合预期。');
     }
 
