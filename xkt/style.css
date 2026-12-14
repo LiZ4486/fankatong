@@ -1114,3 +1114,26 @@ img { display: block; max-width: 100%; }
   .topbar-inner:has([href="#admin-logs"]) .nav-items { gap:clamp(8px,1.2vw,14px); }
   .topbar-inner:has([href="#admin-logs"]) .account strong { display:none; }
 }
+
+/* Account administration */
+.account-tools { display:flex; gap:10px; align-items:center; padding:20px 0 12px; }
+.account-tools .field { flex:1; min-width:0; max-width:430px; }
+.account-tools select { border:1px solid var(--line-strong); background:var(--paper); padding:0 12px; min-height:44px; }
+.account-note { color:var(--muted); margin:0 0 16px; font-size:13px; }
+.account-row { display:grid; grid-template-columns:1.3fr 1.2fr 1fr 1fr 105px; gap:16px; align-items:center; border-bottom:1px solid var(--line); padding:14px; overflow-wrap:anywhere; }
+.account-head { color:var(--muted); background:var(--bg); }
+.account-row small { display:block; color:var(--muted); font-size:13px; }
+.account-row .account-blocked { color:var(--amber); }
+.account-warning { padding:12px; background:var(--amber-tint); overflow-wrap:anywhere; }
+@media(max-width:760px){
+  .system-tabs { overflow-x:auto; gap:16px; }
+  .system-tabs button { flex:none; white-space:nowrap; }
+  .account-tools { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:8px; }
+  .account-tools select { min-width:0; padding:0 4px; font-size:14px; }
+  .account-tools .field { grid-column:1/-1; max-width:none; }
+  .account-tools .btn { padding:6px 10px; }
+  .account-head { display:none; }
+  .account-row:not(.account-head) { grid-template-columns:minmax(0,1fr) minmax(0,1fr); padding:16px 0; gap:8px; }
+  .account-row > div:first-child { grid-column:1/-1; }
+  .account-row > div:nth-child(3), .account-row > div:last-child { text-align:right; }
+}

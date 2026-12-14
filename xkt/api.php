@@ -177,6 +177,18 @@ function studentNumber(array $input): string
     return $studentNo;
 }
 
+function registrationProfile(array $input): array
+{
+    $number = studentNumber($input);
+    $name = profileText($input, 'name', '姓名', 120);
+    $class = profileText($input, 'class_name', '班级', 100);
+    if (!preg_match("/\A\p{L}[\p{L}\p{M} .·'’\-]*\z/u", $name)
+        || strcasecmp($name, $class) === 0 || strcasecmp($name, $number) === 0 || strcasecmp($class, $number) === 0) {
+        throw new CardError(400, '请分别填写学号、学生姓名和班级，姓名不能含数字。');
+    }
+    return [$number, $name, $class];
+}
+
 function rosterRequest(CardDb $db, int $adminId, string $remote, array $input): array
 {
     $action = cardEnum($input, 'action', ['import', 'rows', 'enable', 'disable'], '名单操作无效。');
@@ -368,6 +380,23 @@ try {
     if ($method === 'GET' && $route === '/api/announcements') {
         jsonResult(200, $db->announcementPage(false, listPage()));
     }
+    if ($method === 'GET' && $route === '/api/admin/accounts') {
+        $actor = requireSuper($db, $token);
+        $filter = isset($_GET['filter']) ? cardEnum($_GET, 'filter', ['all', 'student', 'admin', 'blocked'], '账号筛选无效。') : 'all';
+        jsonResult(200, $db->accountPage((int) $actor['id'], listPage(), $filter, cardText($_GET, 'q', '搜索内容', 120, true)));
+    }
+    if ($method === 'POST' && $route === '/api/admin/accounts/delete') {
+        $actor = requireSuper($db, $token);
+        onlyKeys($input, 'id', 'confirmation', 'current', 'close_version');
+        $id = $input['id'] ?? null;
+        if (!is_int($id) || $id < 1) {
+            throw new CardError(400, '账号编号无效。');
+        }
+        $db->limitAction('delete_account', $remote, (string) $actor['id']);
+        $db->deleteAccount((int) $actor['id'], $id, cardText($input, 'confirmation', '确认账号', 64),
+            currentPassword($input), cardText($input, 'close_version', '在办申请确认信息', 64, true));
+        jsonResult(200, ['deleted' => true]);
+    }
     if ($method === 'GET' && $route === '/api/admin/logs') {
         requireSuper($db, $token);
         jsonResult(200, $db->auditPage(listPage(), cardText($_GET, 'actor', '操作人', 64, true),
@@ -389,20 +418,21 @@ try {
             cardText($input, 'title', '公告标题', 60, $status === 'withdrawn'),
             cardText($input, 'body', '公告正文', 1000, $status === 'withdrawn', true), $input['pinned'] ?? false));
     }
-    if ($method === 'POST' && $route === '/api/admin/reset-code') {
+    if ($method === 'POST' && in_array($route, ['/api/admin/reset-code', '/api/admin/registration-code'], true)) {
         $admin = requireSuper($db, $token);
         onlyKeys($input, 'student_no', 'name', 'class_name', 'verified', 'current');
         if (($input['verified'] ?? null) !== true) {
             throw new CardError(400, '请先当面核验学生证件。');
         }
         $db->limitAction('issue_code', $remote, (string) $admin['id']);
+        if ($route === '/api/admin/registration-code') {
+            [$number, $name, $class] = registrationProfile($input);
+            jsonResult(200, $db->issueRegistrationCode((int) $admin['id'], $number, $name, $class, currentPassword($input)));
+        }
         jsonResult(200, $db->issueCode((int) $admin['id'], studentNumber($input),
             profileText($input, 'name', '姓名', 120), profileText($input, 'class_name', '班级', 100), currentPassword($input)));
     }
     if ($method === 'POST' && in_array($route, ['/api/password/change', '/api/password/reset'], true)) {
-        if ($demo) {
-            throw new CardError(403, '演示环境不能修改密码。');
-        }
         $user = $db->getUser($token);
         if ($route === '/api/password/change') {
             onlyKeys($input, 'current', 'password');
@@ -448,9 +478,6 @@ try {
 
     if ($route === '/api/admin/roster') {
         $admin = requireSuper($db, $token);
-        if ($demo || $demoSite) {
-            throw new CardError(403, '演示环境不开放学籍名单管理。');
-        }
         $result = $method === 'GET' ? $db->rosterStatus()
             : rosterRequest($db, (int) $admin['id'], $remote, $input);
         if ($method === 'POST' && isset($result['version'])) {
@@ -463,7 +490,7 @@ try {
     if ($method === 'GET') {
         if ($route === '/api/session') {
             jsonResult(200, ['user' => $db->getUser($token), 'demo' => $demo, 'demo_site' => $demoSite,
-                'roster_enabled' => $db->rosterStatus()['enabled']]);
+                'registration_code_required' => !$demo, 'roster_enabled' => $db->rosterStatus()['enabled']]);
         }
         if ($route === '/api/support') {
             sameOrigin($host);
@@ -522,7 +549,7 @@ try {
             onlyKeys($input, ...($transfer ? [] : ['body', 'allow_ai']));
             $message = $transfer ? null : cardText($input, 'body', '消息', 1000, false, true);
             $db->limitAction($transfer ? 'transfer' : 'support', $remote, $visitor);
-            $db->sendSupportMessage($visitor, $remote, $message, !$demo && ($input['allow_ai'] ?? false) === true);
+            $db->sendSupportMessage($visitor, $remote, $message, ($input['allow_ai'] ?? false) === true);
             jsonResult(201, $db->supportForVisitor($visitor));
         }
         if (preg_match('#\A/api/admin/support/([0-9]{1,19})\z#D', $route, $match)) {
@@ -533,16 +560,15 @@ try {
             jsonResult(201, $db->supportForAdmin($id));
         }
         if ($route === '/api/register') {
-            onlyKeys($input, 'class_name', 'name', 'student_no', 'password');
+            onlyKeys($input, 'class_name', 'name', 'student_no', 'password', 'registration_code');
             if ($db->getUser($token) !== null) {
                 throw new CardError(409, '请先退出当前账号，再注册新账号。');
             }
-            $studentNo = studentNumber($input);
+            [$studentNo, $name, $className] = registrationProfile($input);
             $password = newPassword($input);
-            $name = profileText($input, 'name', '姓名', 120);
-            $className = profileText($input, 'class_name', '班级', 100);
+            $code = strtoupper(cardText($input, 'registration_code', '注册码', 16, true));
             $db->limitAction('register', $remote);
-            $db->registerStudent($studentNo, $name, $className, $password);
+            $db->registerStudent($studentNo, $name, $className, $password, $code);
             [$user, $freshToken] = $db->login($studentNo, $password, 'student', $token);
             sendSessionCookie($freshToken);
             jsonResult(201, ['user' => $user]);

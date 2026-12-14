@@ -1,95 +1,101 @@
 <?xml version='1.0' encoding='utf-8'?>
 <mxfile host="app.diagrams.net">
   <diagram name="饭卡通补办业务流程" id="fankatong">
-    <mxGraphModel pageWidth="1260" pageHeight="1010" page="1" pageScale="1" grid="0" background="#ffffff">
+    <mxGraphModel pageWidth="1260" pageHeight="1152" page="1" pageScale="1" grid="0" background="#ffffff">
       <root>
-        <mxCell id="0" />
-        <mxCell id="1" parent="0" />
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
         <mxCell id="text1" vertex="1" parent="1" value="饭卡通补办业务流程" style="text;html=0;spacing=0;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontFamily=Microsoft YaHei;fontSize=36;fontColor=#1B2430;fontStyle=1;">
-          <mxGeometry as="geometry" x="50" y="21" width="1170" height="55" />
+          <mxGeometry as="geometry" x="50" y="21" width="1170" height="55"/>
         </mxCell>
-        <mxCell id="text2" vertex="1" parent="1" value="向下看正常办理过程，左右两侧是撤回、驳回、改期和逾期处理。" style="text;html=0;spacing=0;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontFamily=Microsoft YaHei;fontSize=19;fontColor=#525D6B;fontStyle=0;">
-          <mxGeometry as="geometry" x="50" y="82" width="1170" height="32" />
+        <mxCell id="text2" vertex="1" parent="1" value="每名学生同时只能有一份在办申请。中间是办理步骤，两侧是撤回、驳回、改期和逾期处理。" style="text;html=0;spacing=0;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontFamily=Microsoft YaHei;fontSize=19;fontColor=#525D6B;fontStyle=0;">
+          <mxGeometry as="geometry" x="50" y="82" width="1170" height="32"/>
         </mxCell>
-        <mxCell id="apply" vertex="1" parent="1" value="&lt;b&gt;学生提交申请&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:16px&quot; color=&quot;#525D6B&quot;&gt;班级、姓名、联院学号、补办理由&lt;/font&gt;" style="rounded=1;arcSize=12;html=1;fillColor=#EDF3FC;strokeColor=#2C64B7;strokeWidth=2;fontSize=22;fontFamily=Microsoft YaHei;fontColor=#1B2430;align=center;verticalAlign=middle;">
-          <mxGeometry as="geometry" x="457" y="146" width="346" height="72" />
+        <mxCell id="login" vertex="1" parent="1" value="&lt;b&gt;学生登录&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:16px&quot; color=&quot;#525D6B&quot;&gt;首次使用先注册，再用联院学号和密码登录&lt;/font&gt;" style="rounded=1;arcSize=12;html=1;fillColor=#EDF3FC;strokeColor=#2C64B7;strokeWidth=2;fontSize=22;fontFamily=Microsoft YaHei;fontColor=#1B2430;align=center;verticalAlign=middle;">
+          <mxGeometry as="geometry" x="457" y="146" width="346" height="72"/>
+        </mxCell>
+        <mxCell id="apply" vertex="1" parent="1" value="&lt;b&gt;学生提交申请&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:16px&quot; color=&quot;#525D6B&quot;&gt;核对班级、姓名和联院学号，填写补办理由&lt;/font&gt;" style="rounded=1;arcSize=12;html=1;fillColor=#EDF3FC;strokeColor=#2C64B7;strokeWidth=2;fontSize=22;fontFamily=Microsoft YaHei;fontColor=#1B2430;align=center;verticalAlign=middle;">
+          <mxGeometry as="geometry" x="457" y="288" width="346" height="72"/>
         </mxCell>
         <mxCell id="review" vertex="1" parent="1" value="&lt;b&gt;管理员审核&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:16px&quot; color=&quot;#525D6B&quot;&gt;核对学生信息和补办理由&lt;/font&gt;" style="rounded=1;arcSize=12;html=1;fillColor=#EDF3FC;strokeColor=#2C64B7;strokeWidth=2;fontSize=22;fontFamily=Microsoft YaHei;fontColor=#1B2430;align=center;verticalAlign=middle;">
-          <mxGeometry as="geometry" x="457" y="288" width="346" height="72" />
+          <mxGeometry as="geometry" x="457" y="430" width="346" height="72"/>
         </mxCell>
-        <mxCell id="schedule" vertex="1" parent="1" value="&lt;b&gt;管理员安排取卡&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:16px&quot; color=&quot;#525D6B&quot;&gt;填写取卡时间、地点，通知学生&lt;/font&gt;" style="rounded=1;arcSize=12;html=1;fillColor=#EDF3FC;strokeColor=#2C64B7;strokeWidth=2;fontSize=22;fontFamily=Microsoft YaHei;fontColor=#1B2430;align=center;verticalAlign=middle;">
-          <mxGeometry as="geometry" x="457" y="430" width="346" height="72" />
+        <mxCell id="schedule" vertex="1" parent="1" value="&lt;b&gt;管理员安排取卡&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:16px&quot; color=&quot;#525D6B&quot;&gt;填写取卡时间和地点，系统发送站内通知&lt;/font&gt;" style="rounded=1;arcSize=12;html=1;fillColor=#EDF3FC;strokeColor=#2C64B7;strokeWidth=2;fontSize=22;fontFamily=Microsoft YaHei;fontColor=#1B2430;align=center;verticalAlign=middle;">
+          <mxGeometry as="geometry" x="457" y="572" width="346" height="72"/>
         </mxCell>
-        <mxCell id="wait" vertex="1" parent="1" value="&lt;b&gt;学生等待领卡&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:16px&quot; color=&quot;#525D6B&quot;&gt;凭查询码查看取卡安排&lt;/font&gt;" style="rounded=1;arcSize=12;html=1;fillColor=#EDF3FC;strokeColor=#2C64B7;strokeWidth=2;fontSize=22;fontFamily=Microsoft YaHei;fontColor=#1B2430;align=center;verticalAlign=middle;">
-          <mxGeometry as="geometry" x="457" y="565" width="346" height="72" />
+        <mxCell id="wait" vertex="1" parent="1" value="&lt;b&gt;学生查看取卡安排&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:16px&quot; color=&quot;#525D6B&quot;&gt;在“我的申请”中查看时间和地点&lt;/font&gt;" style="rounded=1;arcSize=12;html=1;fillColor=#EDF3FC;strokeColor=#2C64B7;strokeWidth=2;fontSize=22;fontFamily=Microsoft YaHei;fontColor=#1B2430;align=center;verticalAlign=middle;">
+          <mxGeometry as="geometry" x="457" y="707" width="346" height="72"/>
         </mxCell>
-        <mxCell id="finish" vertex="1" parent="1" value="&lt;b&gt;窗口核验，确认领卡&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:16px&quot; color=&quot;#525D6B&quot;&gt;管理员标记为已完成，学生可查回执&lt;/font&gt;" style="rounded=1;arcSize=12;html=1;fillColor=#EDF3FC;strokeColor=#2C64B7;strokeWidth=2;fontSize=22;fontFamily=Microsoft YaHei;fontColor=#1B2430;align=center;verticalAlign=middle;">
-          <mxGeometry as="geometry" x="457" y="712" width="346" height="72" />
+        <mxCell id="finish" vertex="1" parent="1" value="&lt;b&gt;窗口核验并确认领取&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:16px&quot; color=&quot;#525D6B&quot;&gt;学生出示有效证件，管理员发卡并确认&lt;/font&gt;" style="rounded=1;arcSize=12;html=1;fillColor=#EDF3FC;strokeColor=#2C64B7;strokeWidth=2;fontSize=22;fontFamily=Microsoft YaHei;fontColor=#1B2430;align=center;verticalAlign=middle;">
+          <mxGeometry as="geometry" x="457" y="854" width="346" height="72"/>
         </mxCell>
-        <mxCell id="rate" vertex="1" parent="1" value="&lt;b&gt;学生评价，管理员回复&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:16px&quot; color=&quot;#525D6B&quot;&gt;可选，每份已完成的申请最多评价一次&lt;/font&gt;" style="rounded=1;arcSize=12;html=1;fillColor=#EDF3FC;strokeColor=#2C64B7;strokeWidth=2;fontSize=22;fontFamily=Microsoft YaHei;fontColor=#1B2430;align=center;verticalAlign=middle;">
-          <mxGeometry as="geometry" x="457" y="866" width="346" height="72" />
+        <mxCell id="rate" vertex="1" parent="1" value="&lt;b&gt;学生查看回执并自愿评价&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:16px&quot; color=&quot;#525D6B&quot;&gt;每份申请最多评价一次，管理员可回复&lt;/font&gt;" style="rounded=1;arcSize=12;html=1;fillColor=#EDF3FC;strokeColor=#2C64B7;strokeWidth=2;fontSize=22;fontFamily=Microsoft YaHei;fontColor=#1B2430;align=center;verticalAlign=middle;">
+          <mxGeometry as="geometry" x="457" y="1008" width="346" height="72"/>
+        </mxCell>
+        <mxCell id="login-apply" parent="1" source="login" target="apply" edge="1" style="edgeStyle=none;endArrow=block;endFill=1;strokeColor=#64748B;strokeWidth=2;exitX=0.5;exitY=1.0;entryX=0.5;entryY=0.0;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry"/>
         </mxCell>
         <mxCell id="apply-review" parent="1" source="apply" target="review" edge="1" style="edgeStyle=none;endArrow=block;endFill=1;strokeColor=#64748B;strokeWidth=2;exitX=0.5;exitY=1.0;entryX=0.5;entryY=0.0;exitPerimeter=0;entryPerimeter=0;">
-          <mxGeometry relative="1" as="geometry" />
+          <mxGeometry relative="1" as="geometry"/>
         </mxCell>
         <mxCell id="review-schedule" parent="1" source="review" target="schedule" edge="1" style="edgeStyle=none;endArrow=block;endFill=1;strokeColor=#64748B;strokeWidth=2;exitX=0.5;exitY=1.0;entryX=0.5;entryY=0.0;exitPerimeter=0;entryPerimeter=0;">
-          <mxGeometry relative="1" as="geometry" />
+          <mxGeometry relative="1" as="geometry"/>
         </mxCell>
         <mxCell id="schedule-wait" parent="1" source="schedule" target="wait" edge="1" style="edgeStyle=none;endArrow=block;endFill=1;strokeColor=#64748B;strokeWidth=2;exitX=0.5;exitY=1.0;entryX=0.5;entryY=0.0;exitPerimeter=0;entryPerimeter=0;">
-          <mxGeometry relative="1" as="geometry" />
+          <mxGeometry relative="1" as="geometry"/>
         </mxCell>
         <mxCell id="wait-finish" parent="1" source="wait" target="finish" edge="1" style="edgeStyle=none;endArrow=block;endFill=1;strokeColor=#64748B;strokeWidth=2;exitX=0.5;exitY=1.0;entryX=0.5;entryY=0.0;exitPerimeter=0;entryPerimeter=0;">
-          <mxGeometry relative="1" as="geometry" />
+          <mxGeometry relative="1" as="geometry"/>
         </mxCell>
         <mxCell id="finish-rate" parent="1" source="finish" target="rate" edge="1" style="edgeStyle=none;endArrow=block;endFill=1;strokeColor=#64748B;strokeWidth=2;exitX=0.5;exitY=1.0;entryX=0.5;entryY=0.0;exitPerimeter=0;entryPerimeter=0;">
-          <mxGeometry relative="1" as="geometry" />
+          <mxGeometry relative="1" as="geometry"/>
         </mxCell>
         <mxCell id="text3" vertex="1" parent="1" value="审核通过" style="text;html=0;spacing=0;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontFamily=Microsoft YaHei;fontSize=17;fontColor=#2C64B7;fontStyle=1;">
-          <mxGeometry as="geometry" x="643" y="367" width="140" height="32" />
+          <mxGeometry as="geometry" x="643" y="509" width="140" height="32"/>
         </mxCell>
-        <mxCell id="withdraw" vertex="1" parent="1" value="&lt;b&gt;学生撤回&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:16px&quot; color=&quot;#525D6B&quot;&gt;仅限待审核时，本次申请结束&lt;/font&gt;" style="rounded=1;arcSize=12;html=1;fillColor=#F5F7FA;strokeColor=#CDD7E3;strokeWidth=2;fontSize=22;fontFamily=Microsoft YaHei;fontColor=#1B2430;align=center;verticalAlign=middle;">
-          <mxGeometry as="geometry" x="54" y="146" width="275" height="72" />
+        <mxCell id="withdraw" vertex="1" parent="1" value="&lt;b&gt;学生撤回申请&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:16px&quot; color=&quot;#525D6B&quot;&gt;仅限待审核时，撤回后可重新申请&lt;/font&gt;" style="rounded=1;arcSize=12;html=1;fillColor=#F5F7FA;strokeColor=#CDD7E3;strokeWidth=2;fontSize=22;fontFamily=Microsoft YaHei;fontColor=#1B2430;align=center;verticalAlign=middle;">
+          <mxGeometry as="geometry" x="54" y="288" width="275" height="72"/>
         </mxCell>
         <mxCell id="apply-withdraw" parent="1" source="apply" target="withdraw" edge="1" style="edgeStyle=none;endArrow=block;endFill=1;strokeColor=#64748B;strokeWidth=2;exitX=0.0;exitY=0.5;entryX=1.0;entryY=0.5;exitPerimeter=0;entryPerimeter=0;">
-          <mxGeometry relative="1" as="geometry" />
+          <mxGeometry relative="1" as="geometry"/>
         </mxCell>
-        <mxCell id="reject" vertex="1" parent="1" value="&lt;b&gt;管理员驳回&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:16px&quot; color=&quot;#525D6B&quot;&gt;注明原因，学生可查驳回说明&lt;/font&gt;" style="rounded=1;arcSize=12;html=1;fillColor=#F5F7FA;strokeColor=#CDD7E3;strokeWidth=2;fontSize=22;fontFamily=Microsoft YaHei;fontColor=#1B2430;align=center;verticalAlign=middle;">
-          <mxGeometry as="geometry" x="922" y="288" width="284" height="72" />
+        <mxCell id="reject" vertex="1" parent="1" value="&lt;b&gt;管理员驳回申请&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:16px&quot; color=&quot;#525D6B&quot;&gt;注明驳回原因，学生可重新申请&lt;/font&gt;" style="rounded=1;arcSize=12;html=1;fillColor=#F5F7FA;strokeColor=#CDD7E3;strokeWidth=2;fontSize=22;fontFamily=Microsoft YaHei;fontColor=#1B2430;align=center;verticalAlign=middle;">
+          <mxGeometry as="geometry" x="922" y="430" width="284" height="72"/>
         </mxCell>
         <mxCell id="review-reject" parent="1" source="review" target="reject" edge="1" style="edgeStyle=none;endArrow=block;endFill=1;strokeColor=#64748B;strokeWidth=2;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;exitPerimeter=0;entryPerimeter=0;">
-          <mxGeometry relative="1" as="geometry" />
+          <mxGeometry relative="1" as="geometry"/>
         </mxCell>
         <mxCell id="text4" vertex="1" parent="1" value="未通过" style="text;html=0;spacing=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#525D6B;fontStyle=0;">
-          <mxGeometry as="geometry" x="812" y="293" width="106" height="25" />
+          <mxGeometry as="geometry" x="812" y="435" width="106" height="25"/>
         </mxCell>
-        <mxCell id="change" vertex="1" parent="1" value="&lt;b&gt;学生申请改期&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:16px&quot; color=&quot;#525D6B&quot;&gt;同意则更新安排，拒绝则保留原约&lt;/font&gt;" style="rounded=1;arcSize=12;html=1;fillColor=#F5F7FA;strokeColor=#CDD7E3;strokeWidth=2;fontSize=22;fontFamily=Microsoft YaHei;fontColor=#1B2430;align=center;verticalAlign=middle;">
-          <mxGeometry as="geometry" x="54" y="565" width="275" height="72" />
+        <mxCell id="change" vertex="1" parent="1" value="&lt;b&gt;学生申请改期&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:16px&quot; color=&quot;#525D6B&quot;&gt;同意则改期，拒绝则保留原安排&lt;/font&gt;" style="rounded=1;arcSize=12;html=1;fillColor=#F5F7FA;strokeColor=#CDD7E3;strokeWidth=2;fontSize=22;fontFamily=Microsoft YaHei;fontColor=#1B2430;align=center;verticalAlign=middle;">
+          <mxGeometry as="geometry" x="54" y="707" width="275" height="72"/>
         </mxCell>
         <mxCell id="wait-change" parent="1" source="wait" target="change" edge="1" style="edgeStyle=none;endArrow=block;endFill=1;strokeColor=#64748B;strokeWidth=2;exitX=0.0;exitY=0.5;entryX=1.0;entryY=0.5;exitPerimeter=0;entryPerimeter=0;">
-          <mxGeometry relative="1" as="geometry" />
+          <mxGeometry relative="1" as="geometry"/>
         </mxCell>
         <mxCell id="change-wait" parent="1" source="change" target="wait" edge="1" style="edgeStyle=none;endArrow=block;endFill=1;strokeColor=#64748B;strokeWidth=2;exitX=0.49818181818181817;exitY=1.0;entryX=0.18208092485549132;entryY=1.0;exitPerimeter=0;entryPerimeter=0;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="191" y="668" />
-              <mxPoint x="520" y="668" />
+              <mxPoint x="191" y="810"/>
+              <mxPoint x="520" y="810"/>
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="text5" vertex="1" parent="1" value="处理后继续等待领卡" style="text;html=0;spacing=0;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#525D6B;fontStyle=0;">
-          <mxGeometry as="geometry" x="228" y="674" width="280" height="24" />
+        <mxCell id="text5" vertex="1" parent="1" value="管理员处理后，学生查看最新安排" style="text;html=0;spacing=0;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#525D6B;fontStyle=0;">
+          <mxGeometry as="geometry" x="228" y="816" width="280" height="24"/>
         </mxCell>
-        <mxCell id="closed" vertex="1" parent="1" value="&lt;b&gt;管理员可关闭申请&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:16px&quot; color=&quot;#525D6B&quot;&gt;超过约定取卡时间 24 小时且未领卡&lt;/font&gt;" style="rounded=1;arcSize=12;html=1;fillColor=#F5F7FA;strokeColor=#CDD7E3;strokeWidth=2;fontSize=22;fontFamily=Microsoft YaHei;fontColor=#1B2430;align=center;verticalAlign=middle;">
-          <mxGeometry as="geometry" x="922" y="565" width="284" height="72" />
+        <mxCell id="closed" vertex="1" parent="1" value="&lt;b&gt;管理员可关闭申请&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:16px&quot; color=&quot;#525D6B&quot;&gt;超过约定时间 24 小时仍未领取&lt;/font&gt;" style="rounded=1;arcSize=12;html=1;fillColor=#F5F7FA;strokeColor=#CDD7E3;strokeWidth=2;fontSize=22;fontFamily=Microsoft YaHei;fontColor=#1B2430;align=center;verticalAlign=middle;">
+          <mxGeometry as="geometry" x="922" y="707" width="284" height="72"/>
         </mxCell>
         <mxCell id="wait-closed" parent="1" source="wait" target="closed" edge="1" style="edgeStyle=none;endArrow=block;endFill=1;strokeColor=#64748B;strokeWidth=2;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;exitPerimeter=0;entryPerimeter=0;">
-          <mxGeometry relative="1" as="geometry" />
+          <mxGeometry relative="1" as="geometry"/>
         </mxCell>
         <mxCell id="text6" vertex="1" parent="1" value="逾期未领" style="text;html=0;spacing=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#525D6B;fontStyle=0;">
-          <mxGeometry as="geometry" x="813" y="570" width="106" height="25" />
+          <mxGeometry as="geometry" x="813" y="712" width="106" height="25"/>
         </mxCell>
-        <mxCell id="text7" vertex="1" parent="1" value="查询方式：输入联院学号查最近申请状态；凭专属查询码查详情、撤回或申请改期。" style="text;html=0;spacing=0;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontFamily=Microsoft YaHei;fontSize=18;fontColor=#525D6B;fontStyle=0;">
-          <mxGeometry as="geometry" x="50" y="955" width="1170" height="33" />
+        <mxCell id="text7" vertex="1" parent="1" value="学生可在“我的申请”中查看进度。管理员须先处理待办改期请求，才能确认领取。旧查询码仅用于关联历史申请。" style="text;html=0;spacing=0;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontFamily=Microsoft YaHei;fontSize=18;fontColor=#525D6B;fontStyle=0;">
+          <mxGeometry as="geometry" x="50" y="1097" width="1170" height="33"/>
         </mxCell>
       </root>
     </mxGraphModel>

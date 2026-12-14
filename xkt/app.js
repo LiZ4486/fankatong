@@ -49,7 +49,7 @@ const marks = {
   diamond:'<path d="m12 3 9 9-9 9-9-9zM12 8v5m0 3h.01"/>',
   heart:'<path d="M12 20S3.5 15 3.5 8.8A4.3 4.3 0 0 1 12 7a4.3 4.3 0 0 1 8.5 1.8C20.5 15 12 20 12 20Z"/>',
 };
-const statusLabel = {pending:'待审核', approved:'待安排取卡', rejected:'审核未通过', scheduled:'待领取', completed:'已完成', withdrawn:'已撤回', closed:'逾期关闭', overdue:'逾期未领'};
+const statusLabel = {pending:'待审核', approved:'待安排取卡', rejected:'审核未通过', scheduled:'待领取', completed:'已完成', withdrawn:'已撤回', closed:'已关闭', overdue:'逾期未领'};
 const hearts = [
   ['红心', '服务同学', '线上申请，减少往返。', 'heart', 'red', 'apply'],
   ['仁心', '照顾难处', '审核前可撤回，取卡可改期。', 'calendar', 'sage', 'applications'],
@@ -69,12 +69,12 @@ const singleApplicationRule = '同一时间只能办理一份申请。';
 const initialPath = /\/admin\/?$/.test(location.pathname) ? 'admin' : 'home';
 let user = null;
 let demo = false;
-let rosterEnabled = false;
+let rosterEnabled = false, registrationCodeRequired = true;
 let dashboard = {applications:[], notifications:[], unread:0};
 let board = {applications:[], counts:{}};
 let filters = {status:'', q:'', page:1, size:20};
 let metrics = null, period = 7;
-const isSuper = () => user?.role === 'admin' && user.admin_role === 'super' && !demo && !demoSite;
+const isSuper = () => user?.role === 'admin' && user.admin_role === 'super';
 const roleTitle = () => isSuper() ? '超级管理员' : '审核管理员';
 let ticket = 0;
 let selectedApp = null;
@@ -194,15 +194,16 @@ function passwordDialog(reset) {
       ${reset ? '<button type="button" class="text-link" data-act="open-student-login">返回学生登录</button>' : ''}
     </form>`);
 }
-function issueDialog() {
-  modal(`${modalHead('签发学生重置码', '先当面核验证件，再核对注册资料。新码签发后，旧码立即作废。', 'shield')}
-    <form id="issue-form" class="modal-body stack" autocomplete="off">
+function issueDialog(registration = false) {
+  const label = registration ? '注册码' : '重置码';
+  modal(`${modalHead('签发学生' + label, '请核对学生证上的学号、姓名和班级。重新签发后旧码立即失效。', 'shield')}
+    <form id="issue-form" data-kind="${registration ? 'registration' : 'reset'}" class="modal-body stack" autocomplete="off">
       ${studentNumberInput}
       <label class="field"><span>学生姓名</span><input name="name" maxlength="120" required></label>
       <label class="field"><span>班级</span><input name="class_name" maxlength="100" required></label>
       <label class="field"><span>当前管理员密码</span><input type="password" name="current" autocomplete="current-password" maxlength="128" required></label>
       <label class="service-check"><input type="checkbox" name="verified" required>已当面核验学生本人及证件</label>
-      ${inlineError}<button class="btn primary" type="submit">签发一次性重置码</button>
+      ${inlineError}<button class="btn primary" type="submit">签发一次性${label}</button>
     </form>`);
 }
 let newsTicket = 0;
@@ -288,12 +289,52 @@ function logView() {
   return heading('AUDIT LOG','管理员操作日志','按时间从新到旧展示已完成的操作，时间为北京时间。',refreshButton) +
     `<section class="panel system-panel" aria-label="操作记录">${logData ? auditList(logData) : empty('info','日志加载失败','请刷新日志后重试。')}</section>`;
 }
+let accountFilter = {filter:'all',q:''};
+function accountRole(row) {
+  return row.self ? '超级管理员' : row.role === 'admin' ? '审核管理员' : '学生';
+}
+function accountList(data) {
+  const filters = [['all','全部账号'],['blocked','已拦截账号'],['student','学生'],['admin','管理员']];
+  return `<form class="account-tools" id="account-filter">
+    <label class="field"><input aria-label="搜索账号、姓名或班级" name="q" type="search" placeholder="搜索账号、姓名或班级" maxlength="120" value="${h(accountFilter.q)}"></label>
+    <select name="filter" aria-label="账号筛选">${filters.map(([k,t])=>`<option value="${k}" ${accountFilter.filter===k?'selected':''}>${t}</option>`).join('')}</select>
+    <button class="btn primary" type="submit">查询</button>
+    <button class="btn secondary" type="button" data-act="reset-accounts">重置</button>
+  </form>
+  <p class="account-note">学号、姓名和班级完全相同的账号已被拦截。删除前请先核对资料和补办记录。</p>
+  <div class="account-row account-head"><span>登录账号</span><span>姓名与班级</span><span>身份</span><span>补办申请</span><span>操作</span></div>
+  ${data.items.map(row=>`<article class="account-row">
+    <div><strong class="mono">${h(row.username)}</strong>${row.blocked?'<small class="account-blocked">资料重复，已拦截</small>':''}</div>
+    <div>${h(row.name)}<small>${h(row.class_name)}</small></div>
+    <div>${accountRole(row)}</div>
+    <div>${row.latest_id ? `<button type="button" class="text-link" data-act="detail" data-id="${h(row.active?.id || row.latest_id)}">${row.active ? h(statusLabel[row.active.status]) : '查看最近一份'}</button><small>共 ${h(row.application_count)} 份</small>` : row.role==='admin'?'—':'暂无申请'}</div>
+    <div>${row.self ? '<small>当前账号</small>' : row.shared_demo ? '<small>公共体验账号</small>' : `<button type="button" class="btn small caution" data-act="delete-account" data-id="${h(row.id)}" aria-label="删除账号 ${h(row.username)}">删除账号</button>`}</div>
+  </article>`).join('') || empty('info','没有符合条件的账号','请调整查询条件。')}
+  ${listPager(data,10,'manage-page')}`;
+}
+function deleteAccountDialog(row) {
+  if (!isSuper() || !row || row.self) return;
+  modal(`${modalHead('确认删除账号',accountRole(row) + '　' + row.name,'shield')}
+    <form class="modal-body stack" id="delete-account-form" data-id="${h(row.id)}" autocomplete="off">
+      <p>将删除账号 <strong class="mono">${h(row.username)}</strong>，并立即退出所有设备。此操作无法撤销，历史申请、回执和操作日志会保留。</p>
+      ${row.role==='student' ? '<p>如需重新注册，请重新领取注册码。新账号无法查看原账号的申请。</p>' : '<p>审核权限将同时撤销，原管理员账号名称保留在历史记录中。</p>'}
+      ${row.active ? `<label class="service-check account-warning"><input type="checkbox" name="close_version" value="${h(row.active.version)}" required><span>同时关闭在办申请 <strong>${h(row.active.number)}</strong>（${h(statusLabel[row.active.status])}），取消待处理的改期请求。</span></label>` : ''}
+      <label class="field"><span>输入要删除的完整账号进行确认</span><input name="confirmation" maxlength="64" required autofocus autocapitalize="off" spellcheck="false"></label>
+      <label class="field"><span>当前超级管理员密码</span><input name="current" type="password" required maxlength="128" autocomplete="current-password"></label>
+      ${inlineError}
+      <div class="operation-actions"><button type="button" class="btn secondary" data-act="close">取消</button><button type="submit" class="btn caution">确认删除</button></div>
+    </form>`);
+}
+
+
 function managementView() {
   if (!isSuper()) return superAccessPrompt();
-  const tabs = [['news','公告管理'],['reset','学生密码重置']];
-  const content = managementTab === 'reset' ? empty('shield','当面核验后签发重置码','请学生携带学生证到窗口办理。重置码仅显示一次，10 分钟内有效，使用后原登录会话全部失效。',
+  const tabs = [['news','公告管理'],['accounts','账号管理'],['registration','学生注册码'],['reset','学生密码重置']];
+  const content = managementTab === 'registration' ? empty('shield','签发学生注册码','请先核验学生证件。注册码与学号、姓名和班级绑定，有效期 24 小时，仅限注册一次。重新签发会使该学号的旧码失效。',
+    '<button type="button" class="btn primary" data-act="issue-registration">签发学生注册码</button>')
+    : managementTab === 'reset' ? empty('shield','当面核验后签发重置码','请学生携带学生证到窗口办理。重置码仅显示一次，10 分钟内有效，使用后原登录会话全部失效。',
     '<button type="button" class="btn primary" data-act="issue-code">签发学生重置码</button>')
-    : !managementData ? empty('info','加载失败','请刷新重试。') : manageNews(managementData);
+    : !managementData ? empty('info','加载失败','请刷新重试。') : managementTab === 'accounts' ? accountList(managementData) : manageNews(managementData);
   return heading('ADMINISTRATION','系统管理','超级管理员 · '+user.username,'<button class="btn secondary" data-act="refresh">刷新</button>') +
     `<section class="panel system-panel"><div class="system-tabs">${tabs.map(([key,label])=>`<button type="button" data-act="manage-tab" data-id="${key}" aria-pressed="${managementTab===key}">${label}</button>`).join('')}</div>${content}</section>`;
 }
@@ -307,21 +348,23 @@ function accountLogin(role) {
       <label class="field"><span>密码</span><div class="password"><input id="${role}-login-password" name="password" type="password" autocomplete="section-${role} current-password" maxlength="128" required><button type="button" class="icon-btn" data-act="password" aria-label="显示密码" aria-pressed="false">${icon('eye', 18)}</button></div></label>
       <p class="form-error" role="alert" hidden></p>
       <button class="btn primary" type="submit">${title} ${icon('arrow', 17)}</button>
-      ${demoSite ? `<button class="btn secondary" type="button" data-act="fill-demo">填入${admin ? '管理员' : '学生'}演示账号</button>` : ''}
-      ${admin || demo || user ? '' : '<button type="button" class="text-link" data-act="forgot-password">忘记密码？</button>'}
+      ${demoSite ? `<button class="btn secondary" type="button" data-act="fill-demo">填入${admin ? '审核管理员' : '学生'}演示账号</button>` : ''}
+      ${demoSite && admin ? '<small>演示超级管理员请手动输入专用账号和密码。</small>' : ''}
+      ${admin || user ? '' : '<button type="button" class="text-link" data-act="forgot-password">忘记密码？</button>'}
       ${admin ? '' : '<button type="button" class="btn secondary" data-act="open-register">注册学生账号</button>'}
       <button type="button" class="text-link" data-act="${admin ? 'open-student-login' : 'open-login'}">${admin ? '切换到学生登录' : '切换到管理员登录'}</button>
     </form>`);
 }
 function openRegistration() {
-  const note = demoSite ? '演示环境，请填写虚构的学号和姓名。'
-    : rosterEnabled ? '请按学校名单填写联院学号、姓名和班级，三项一致才能注册。'
-    : '使用真实联院学号注册，以便窗口核验。';
+  const note = !registrationCodeRequired ? (rosterEnabled ? '演示名单核验已开启，请使用名单中的虚构资料。' : '演示站可直接注册，请使用虚构资料。已领码的学号需填入注册码。')
+    : rosterEnabled ? '请向学校管理员领取注册码，学号、姓名和班级须与学籍名单一致。'
+    : '请持学生证向学校管理员领取一次性注册码，填写与领码时一致的资料。';
   modal(`${modalHead('学生注册', note, 'edit')}
     <form class="modal-body stack" id="register-form">
       <div class="field"><label for="register-student-no">联院学号</label><input id="register-student-no" name="student_no" autocomplete="username" minlength="4" maxlength="32" pattern="[A-Za-z0-9]{4,32}" autocapitalize="off" spellcheck="false" placeholder="${studentExamples.studentNo}" aria-describedby="student-no-format" required autofocus><small id="student-no-format">仅限 4 至 32 位英文字母或数字。</small></div>
       <label class="field"><span>姓名</span><input name="name" autocomplete="name" maxlength="120" placeholder="${studentExamples.name}" required></label>
       <label class="field"><span>班级</span><input name="class_name" maxlength="100" placeholder="${studentExamples.className}" required></label>
+      <label class="field"><span>一次性注册码${registrationCodeRequired ? '' : '（未领码可留空）'}</span><input name="registration_code" autocomplete="one-time-code" spellcheck="false" autocapitalize="characters" pattern="[A-Fa-f0-9]{16}" maxlength="16" title="请输入 16 位注册码" placeholder="输入管理员发放的 16 位注册码" ${registrationCodeRequired ? 'required' : ''}><small>24 小时内有效，仅限本人注册一次。</small></label>
       <label class="field"><span>设置密码</span><input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="至少 8 个字符" required></label>
       <label class="field"><span>确认密码</span><input name="confirm_password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
       <p class="form-error" role="alert" hidden></p>
@@ -372,7 +415,7 @@ function layout(content, current) {
       <div class="top-actions">
         <a class="admin-link" href="#${inAdmin ? 'home' : 'admin'}">${icon(inAdmin ? 'back' : 'shield', 17)}<span>${inAdmin ? '返回学生端' : '管理后台'}</span></a>
         ${demo ? '<span class="demo-pill"><i></i>演示环境</span>' : ''}
-        ${user ? `<div class="account"><div class="avatar">${h(user.name?.slice(0,1) || '用')}</div><strong>${who}</strong></div>${demo ? '' : '<button type="button" class="text-link account-edit" data-act="change-password">修改密码</button>'}<button type="button" class="icon-btn logout" data-act="logout" aria-label="退出登录" title="退出登录">${icon('exit', 19)}</button>`
+        ${user ? `<div class="account"><div class="avatar">${h(user.name?.slice(0,1) || '用')}</div><strong>${who}</strong></div>${user.shared_demo ? '' : '<button type="button" class="text-link account-edit" data-act="change-password">修改密码</button>'}<button type="button" class="icon-btn logout" data-act="logout" aria-label="退出登录" title="退出登录">${icon('exit', 19)}</button>`
           : `<button type="button" class="btn primary login-btn" data-act="${inAdmin ? 'open-login' : 'open-student-login'}">${icon('user',17)}${inAdmin ? '管理员登录' : '学生登录'}</button>`}
       </div>
     </div></header>
@@ -659,13 +702,13 @@ const rosterEndpoint = '/api/admin/roster';
 
 function rosterDialog({count, enabled, version}) {
   const template = encodeURIComponent('\ufeff' + rosterHeader + '\r\n');
-  modal(`${modalHead('学籍名单', '仅核验新注册，不影响已有账号登录。', 'shield')}
+  modal(`${modalHead('学籍名单', '名单核验是注册码之外的额外检查，不影响已有账号登录。', 'shield')}
     <form id="roster-form" class="modal-body stack" data-version="${version}" data-count="${count}">
       <div class="roster-summary">
         <strong>${count ? `已导入 ${count} 人` : '尚未导入名单'}</strong>
         <span>注册核验${enabled ? '已开启' : '未开启'}</span>
       </div>
-      <p>开启后，联院学号、姓名和班级都与名单一致才能注册。请仅使用学校授权的完整名单。</p>
+      <p>开启后，联院学号、姓名和班级都与名单一致才能注册。${demo ? '演示站只能导入虚构资料，演示结束后请关闭核验。' : '请仅使用学校授权的完整名单。'}</p>
       <div class="roster-line"><label for="roster-file">导入完整名单</label>
         <a download="饭卡通-学籍名单模板.csv" href="data:text/csv;charset=utf-8,${template}">下载 CSV 模板</a>
       </div>
@@ -725,7 +768,7 @@ async function saveRoster(form, button, values) {
   const action = button.value;
   const data = {action, version:Number(form.dataset.version), password:values.password};
   if (action !== 'import') {
-    const notice = action === 'enable' ? '开启后，名单以外的学生将无法注册。' : '关闭后，新用户注册将不再核对学籍名单。';
+    const notice = action === 'enable' ? '开启后，名单以外的学生将无法注册。' : '关闭后仍需注册码，但不再核对学籍名单。';
     if (!confirm(notice + '确认继续吗？')) return;
     const result = await request(rosterEndpoint, data);
     rosterDialog(result);
@@ -769,6 +812,7 @@ async function saveRoster(form, button, values) {
 function modelDialog(state) {
   modal(`${modalHead('DeepSeek 客服设置', '仅超级管理员可更改', 'headset')}
     <form id="model-form" class="modal-body stack" autocomplete="off">
+      ${demo ? '<p class="action-hint">此设置仅用于公开演示站。请使用独立的测试密钥，启用后访客调用可能产生费用。</p>' : ''}
       <div class="roster-summary"><strong>DeepSeek Flash</strong><span>${state.enabled ? '已启用' : '未启用'}</span></div>
       <p>常见问题优先由本站回答。学生勾选同意后，模型可根据本次提问匹配站内解答。复杂问题或服务故障会转人工。</p>
       ${state.ready ? `<label class="field"><span>${state.configured ? '更换密钥' : 'DeepSeek API Key'}</span>
@@ -855,7 +899,7 @@ function adminView() {
   const top = heading('CARD SERVICE ADMIN','饭卡补办工作台',user?.role==='admin' ? `${roleTitle()} · ${user.username}` : '审核申请、安排取卡，并跟进改期、逾期和学生反馈。',actions);
   if (user?.role !== 'admin') return top + adminLoginPrompt();
   const tiles = [['pending','待审核','clock','amber'],['reschedule_pending','待处理改期','calendar','blue'],['overdue','逾期未领','diamond','red'],['feedback_pending','待回复评价','heart','violet']];
-  const choices = [['','全部'],['pending','待审核'],['approved','待安排'],['scheduled','待领取'],['reschedule_pending','待处理改期'],['overdue','逾期未领'],['completed','已完成'],['feedback_pending','待回复评价'],['rejected','未通过'],['withdrawn','已撤回'],['closed','逾期关闭']];
+  const choices = [['','全部'],['pending','待审核'],['approved','待安排'],['scheduled','待领取'],['reschedule_pending','待处理改期'],['overdue','逾期未领'],['completed','已完成'],['feedback_pending','待回复评价'],['rejected','未通过'],['withdrawn','已撤回'],['closed','已关闭']];
   return top + `<section class="stats" aria-label="申请统计">${tiles.map(([id,label,glyph,tone])=>`<button class="panel stat" type="button" data-act="filter" data-status="${id==='all'?'':id}"><span class="tile-icon ${tone}">${icon(glyph,22)}</span><span><small>${label}</small><strong>${h(board.counts[id] ?? 0)}</strong></span>${icon('chev',17)}</button>`).join('')}</section><section class="panel admin-panel" aria-labelledby="admin-list-title"><div class="admin-toolbar"><div><h2 id="admin-list-title">补办申请列表</h2><p>按状态筛选，或搜索学生信息与申请编号。</p></div><form id="search-form" class="search-form" role="search"><label class="search-field">${icon('search',18)}<input aria-label="搜索学号、姓名或申请编号" name="q" type="search" maxlength="80" value="${h(filters.q)}" placeholder="学号、姓名或申请编号"></label><button type="submit" class="btn secondary">搜索</button>${filters.q ? '<button type="button" class="btn secondary" data-act="clear-search">清除</button>' : ''}</form></div><div class="filter-row" aria-label="按状态筛选">${choices.map(([v,t])=>`<button type="button" class="filter ${v===filters.status?'selected':''}" aria-pressed="${v===filters.status}" data-act="filter" data-status="${v}">${t} <span>${h(board.counts[v || 'all'] ?? 0)}</span></button>`).join('')}</div>
     ${board.applications.length ? `<div class="table-wrap"><table><thead><tr><th>申请编号</th><th>学生</th><th>补办理由</th><th>提交时间</th><th>状态</th><th>操作</th></tr></thead><tbody>${board.applications.map(a=>`<tr><td class="mono">${h(a.number)}</td><td><strong>${h(a.student_name)}</strong><small class="mono">${h(a.student_no)}</small><small>${h(a.class_name)}</small></td><td class="reason-cell">${h(applicationReason(a))}</td><td class="mono">${stamp(a.created_at)}</td><td>${statusMark(currentStatus(a))}</td><td><button class="text-link" type="button" data-act="detail" data-id="${h(a.id)}">${adminTask(a)} ${icon('chev',16)}</button></td></tr>`).join('')}</tbody></table></div>` : empty('search','没有符合条件的申请','请更换筛选条件或搜索关键词。')}
     ${applicationPager()}</section>`;
@@ -940,8 +984,10 @@ async function refresh({openGate = false, focus = false} = {}) {
       logPage = data.page;
     } else if (current === 'admin-manage' && isSuper()) {
       managementData = null;
-      if (managementTab !== 'reset') {
-        const data = await request(`/api/admin/announcements?page=${managePage}`);
+      if (managementTab === 'news' || managementTab === 'accounts') {
+        const accounts = managementTab === 'accounts';
+        const params = new URLSearchParams({page:managePage, ...(accounts ? accountFilter : {})});
+        const data = await request(`/api/admin/${accounts?'accounts':'announcements'}?${params}`);
         if (id !== ticket) return;
         managementData = data;
         managePage = data.page;
@@ -1027,6 +1073,10 @@ async function onSubmit(e) {
   e.preventDefault();
   if (submitting || changingSession) return;
   const values = dataFrom(form);
+  if (form.id === 'account-filter') {
+    accountFilter = {q:values.q.trim(),filter:values.filter};
+    managePage = 1; await refresh(); return;
+  }
   if (form.id === 'audit-filter') { logFilter = values; logPage = 1; await refresh(); return; }
   if (form.id === 'search-form') { filters.page = 1; filters.q = values.q.trim(); await refresh(); return; }
   formError(form,'');
@@ -1064,11 +1114,16 @@ async function onSubmit(e) {
         break;
       }
       case 'issue-form': {
-        const {code} = await request('/api/admin/reset-code', {...values, verified:!!values.verified});
+        const registration = form.dataset.kind === 'registration';
+        const endpoint = registration ? '/api/admin/registration-code' : '/api/admin/reset-code';
+        const {code, expires_at} = await request(endpoint, {...values, verified:!!values.verified});
         if (!form.isConnected || !dialog.open || !isSuper()) break;
-        modal(`${modalHead('重置码已签发','请当面交给学生本人，关闭后无法再次查看。','shield')}
+        const instructions = registration
+          ? `有效期至 ${expires_at}（北京时间）。学生在「学生注册」填写相同的学号、姓名和班级，输入此码完成注册。`
+          : '10 分钟内有效，仅能使用一次。学生在登录页选择「忘记密码」后输入学号和重置码，自行设置新密码。';
+        modal(`${modalHead(registration ? '注册码已签发' : '重置码已签发','请当面交给学生本人，关闭后无法再次查看。','shield')}
           <div class="modal-body stack"><output class="reset-secret">${h(code)}</output>
-          <p>10 分钟内有效，仅能使用一次。学生在登录页选择「忘记密码」后输入学号和重置码，自行设置新密码。</p>
+          <p>${h(instructions)}</p>
           <button type="button" class="btn primary" data-act="close">已交给本人，关闭</button></div>`);
         break;
       }
@@ -1088,6 +1143,11 @@ async function onSubmit(e) {
         let data;
         if (registering) {
           const {confirm_password, ...account} = values;
+          const fields = [account.student_no, account.name, account.class_name].map(v=>v.trim().toLowerCase());
+          if (new Set(fields).size !== 3 || /[0-9]/.test(account.name)) {
+            formError(form,'请分别填写学号、学生姓名和班级，姓名不能含数字。');
+            break;
+          }
           if (account.password !== confirm_password) {
             formError(form,'两次输入的密码不一致。');
             break;
@@ -1138,6 +1198,14 @@ async function onSubmit(e) {
         await saveRoster(form, button, values);
         break;
       }
+      case 'delete-account-form': {
+        if (!isSuper()) break;
+        await request('/api/admin/accounts/delete',{id:Number(form.dataset.id),...values});
+        if (form.isConnected) closeModal();
+        flash(values.close_version ? '账号已删除，在办申请已关闭。' : '账号已删除。');
+        await refresh();
+        break;
+      }
       case 'clear-applications-form': {
         const {cleared} = await request('/api/admin/applications/clear', {
           confirmation:values.confirmation, through:form.dataset.through, count:Number(form.dataset.count), password:values.password,
@@ -1183,12 +1251,18 @@ async function onAction(e) {
       case 'close': closeModal(); break;
       case 'forgot-password': passwordDialog(true); break;
       case 'change-password': passwordDialog(false); break;
+      case 'issue-registration': issueDialog(true); break;
       case 'issue-code': issueDialog(); break;
       case 'retry-news': await loadHeadlines(); break;
       case 'public-news': await showNews(1,id); break;
       case 'news-page': await showNews(Number(id)); break;
       case 'log-page': logPage = Number(id); await refresh({focus:true}); break;
       case 'reset-logs': logFilter = {actor:'',action:''}; logPage = 1; await refresh(); break;
+      case 'delete-account':
+        if (managementTab === 'accounts') deleteAccountDialog(managementData?.items.find(row=>String(row.id)===id));
+        break;
+      case 'reset-accounts':
+        accountFilter={filter:'all',q:''}; managePage=1; await refresh(); break;
       case 'manage-tab': managementTab = id; managePage = 1; await refresh(); break;
       case 'manage-page': managePage = Number(id); await refresh({focus:true}); break;
       case 'edit-news': case 'withdraw-news': {
@@ -1368,6 +1442,7 @@ async function start() {
   try {
     const session = await request('/api/session'); user = session.user; demo = session.demo === true;
     rosterEnabled = session.roster_enabled === true;
+    registrationCodeRequired = session.registration_code_required !== false;
     sessionReady = true;
     await refresh();
   } catch (err) {

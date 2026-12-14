@@ -43,6 +43,7 @@ final class CardDb
         'model_config' => [['source', 12, 600], ['subject', 5, 600]],
         'model_call' => [['source', 40, 3600], ['subject', 12, 3600], ['site', 200, 86400]],
         'roster' => [['source', 20, 600], ['subject', 10, 600]],
+        'delete_account' => [['source', 30, 600], ['subject', 15, 600]],
         'clear' => [['source', 12, 600], ['subject', 5, 600]],
     ];
 
@@ -105,6 +106,35 @@ final class CardDb
         }
     }
 
+    // Private presenter account. Never promote the first (public) demo admin.
+    public function provisionDemoOwner(string $password): void
+    {
+        if (PHP_SAPI !== 'cli' || $this->initialMode() !== 'demo' || strlen($password) < 16 || strlen($password) > 128) {
+            throw new LogicException('仅可在演示库中通过命令行初始化演示超级管理员。');
+        }
+        $this->transaction(true, function () use ($password): void {
+            if ($this->one("SELECT 1 FROM settings WHERE `key`='demo_super_admin_id' FOR UPDATE")
+                || $this->one("SELECT 1 FROM users WHERE LOWER(username)='demoowner' FOR UPDATE")) {
+                throw new LogicException('演示超级管理员已配置或账号已被占用。');
+            }
+            $id = $this->addUser('DemoOwner', '演示负责人', 'admin', $password);
+            $this->execute("INSERT INTO settings (`key`,value) VALUES ('demo_super_admin_id',?)", [(string) $id]);
+        });
+    }
+
+    private function sharedDemoAccount(string $username): bool
+    {
+        return in_array(strtolower($username), ['demoadmin', '2024010101'], true)
+            && $this->initialMode() === 'demo';
+    }
+
+    private function protectSharedAccount(string $username): void
+    {
+        if ($this->sharedDemoAccount($username)) {
+            throw new CardError(403, '公共体验账号不能改密、重置或删除，请使用自建账号体验。');
+        }
+    }
+
     public function provisionSampleStudent(string $password): void
     {
         $this->transaction(true, function () use ($password): void {
@@ -124,22 +154,35 @@ final class CardDb
         $user = $this->one(
             'SELECT ' . self::USER_FIELDS . " FROM users
             WHERE id = (SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?)
-                AND LEFT(username, 6) <> 'guest-'",
+                AND deleted_at IS NULL AND LEFT(username, 6) <> 'guest-'",
             [self::tokenHash($token), time()],
             [0]
         );
-        return $this->withAdminRole($user);
+        return $user && self::invalidStudent($user) ? null : $this->withAdminRole($user);
+    }
+
+    // Quarantine only unambiguous placeholder profiles. Preserve their applications for review.
+    private static function invalidStudent(array $user): bool
+    {
+        return $user['role'] === 'student'
+            && strcasecmp($user['username'], $user['name']) === 0
+            && strcasecmp($user['username'], $user['class_name']) === 0;
     }
 
     // Check on every request so existing sessions immediately follow permission changes.
     private function withAdminRole(?array $user): ?array
     {
         if (($user['role'] ?? null) === 'admin') {
-            $owner = $this->one("SELECT COALESCE(
+            $owner = $this->initialMode() === 'demo'
+                ? ($this->one("SELECT value FROM settings WHERE `key`='demo_super_admin_id'")['value'] ?? null)
+                : $this->one("SELECT COALESCE(
                 (SELECT value FROM settings WHERE `key`='super_admin_id'),
-                (SELECT MIN(id) FROM users WHERE role='admin')) AS owner")['owner'];
-            $user['admin_role'] = $this->initialMode() === 'production' && (int) $owner === (int) $user['id']
+                (SELECT MIN(id) FROM users WHERE role='admin' AND deleted_at IS NULL)) AS owner")['owner'];
+            $user['admin_role'] = (int) $owner === (int) $user['id']
                 ? 'super' : 'reviewer';
+        }
+        if ($user && isset($user['username']) && $this->sharedDemoAccount($user['username'])) {
+            $user['shared_demo'] = true;
         }
         return $user;
     }
@@ -149,13 +192,13 @@ final class CardDb
         $account = $role === 'student' ? 'LOWER(username)' : 'username';
         $user = $this->one(
             'SELECT ' . self::USER_FIELDS . ", password_salt, password_hash FROM users
-            WHERE $account = ? AND role = ? AND LEFT(username, 6) <> 'guest-'",
+            WHERE $account = ? AND role = ? AND deleted_at IS NULL AND LEFT(username, 6) <> 'guest-'",
             [$role === 'student' ? strtolower($username) : $username, $role]
         );
         // Do the same amount of password work even when the account/role doesn't exist.
         $actual = self::passwordHash($password, $user['password_salt'] ?? str_repeat("\0", 16));
         $matched = hash_equals($user['password_hash'] ?? str_repeat("\0", 32), $actual);
-        if ($user === null || !$matched) {
+        if ($user === null || !$matched || self::invalidStudent($user)) {
             throw new CardError(401, '账号、密码或登录身份不正确。');
         }
         unset($user['password_salt'], $user['password_hash']);
@@ -163,7 +206,7 @@ final class CardDb
         $now = time();
         $this->transaction(true, function () use ($user, $oldToken, $token, $now, $actual): void {
             // Do not create a session if this password was just replaced by another request.
-            $current = $this->one('SELECT password_hash FROM users WHERE id = ? FOR UPDATE', [$user['id']]);
+            $current = $this->one('SELECT password_hash FROM users WHERE id = ? AND deleted_at IS NULL FOR UPDATE', [$user['id']]);
             if (!$current || !hash_equals($current['password_hash'], $actual)) {
                 throw new CardError(401, '密码已变更，请重新登录。');
             }
@@ -185,7 +228,7 @@ final class CardDb
 
     public function confirmAdminPassword(int $adminId, string $password): void
     {
-        $user = $this->one("SELECT password_salt, password_hash FROM users WHERE id = ? AND role = 'admin'", [$adminId]);
+        $user = $this->one("SELECT password_salt, password_hash FROM users WHERE id = ? AND role = 'admin' AND deleted_at IS NULL", [$adminId]);
         if ($user === null || !hash_equals($user['password_hash'], self::passwordHash($password, $user['password_salt']))) {
             throw new CardError(403, '管理员密码不正确。');
         }
@@ -289,12 +332,109 @@ final class CardDb
         });
     }
 
+    public function accountPage(int $adminId, int $page, string $filter, string $q): array
+    {
+        return $this->transaction(false, function () use ($adminId, $page, $filter, $q): array {
+            $where = " FROM users u WHERE u.deleted_at IS NULL AND LEFT(u.username,6)<>'guest-'";
+            $params = [];
+            if ($filter === 'blocked') {
+                $where .= " AND u.role='student' AND LOWER(u.username)=LOWER(u.name)
+                    AND LOWER(u.username)=LOWER(u.class_name)";
+            } elseif ($filter !== 'all') {
+                $where .= ' AND u.role=?';
+                $params[] = $filter;
+            }
+            if ($q !== '') {
+                $where .= ' AND (INSTR(LOWER(u.username),LOWER(?)) OR INSTR(LOWER(u.name),LOWER(?))
+                    OR INSTR(LOWER(u.class_name),LOWER(?)))';
+                array_push($params, $q, $q, $q);
+            }
+            $total = (int) $this->one('SELECT COUNT(*) AS n' . $where, $params)['n'];
+            $page = min($page, max(1, (int) ceil($total / 10)));
+            $items = $this->execute("SELECT u.id,u.username,u.name,u.class_name,u.role,
+                (SELECT COUNT(*) FROM applications a WHERE a.student_id=u.id) AS application_count,
+                (SELECT MAX(a.id) FROM applications a WHERE a.student_id=u.id) AS latest_id"
+                . $where . ' ORDER BY u.id DESC LIMIT 10 OFFSET ?', [...$params, ($page - 1) * 10])->fetchAll();
+            foreach ($items as &$item) {
+                $item['self'] = (int) $item['id'] === $adminId;
+                $item['shared_demo'] = $this->sharedDemoAccount($item['username']);
+                $item['blocked'] = self::invalidStudent($item);
+                $item['active'] = $item['role'] === 'student' ? $this->activeForAccount((int) $item['id']) : null;
+            }
+            unset($item);
+            return compact('items', 'total', 'page');
+        });
+    }
+
+    private function activeForAccount(int $id, bool $lock = false): ?array
+    {
+        $row = $this->one('SELECT id, number, status FROM applications WHERE active_student_id=?'
+            . ($lock ? ' FOR UPDATE' : ''), [$id]);
+        if ($row) {
+            $event = $this->one('SELECT MAX(id) AS last_id FROM application_events WHERE application_id=?', [$row['id']]);
+            $row['version'] = $row['id'] . ':' . $row['status'] . ':' . $event['last_id'];
+        }
+        return $row;
+    }
+
+    public function deleteAccount(int $adminId, int $id, string $username, string $password, string $closeVersion): void
+    {
+        if ($id === $adminId) {
+            throw new CardError(403, '不能删除当前超级管理员。');
+        }
+        $this->transaction(true, function () use ($adminId, $id, $username, $password, $closeVersion): void {
+            $actor = $this->one("SELECT id,role FROM users WHERE id=? AND deleted_at IS NULL FOR UPDATE", [$adminId]);
+            if (($this->withAdminRole($actor)['admin_role'] ?? '') !== 'super') {
+                throw new CardError(403, '仅超级管理员可以删除账号。');
+            }
+            $this->confirmAdminPassword($adminId, $password);
+            $target = $this->one("SELECT id,username,role FROM users WHERE id=? AND deleted_at IS NULL
+                AND LEFT(username,6)<>'guest-' FOR UPDATE", [$id]);
+            if (!$target) {
+                throw new CardError(404, '账号不存在或已删除，请刷新列表。');
+            }
+            $this->protectSharedAccount($target['username']);
+            if ($username !== $target['username']) {
+                throw new CardError(400, '确认账号不匹配，请输入要删除的完整账号。');
+            }
+            $student = $target['role'] === 'student';
+            $active = $student ? $this->activeForAccount($id, true) : null;
+            if (($active['version'] ?? '') !== $closeVersion) {
+                throw new CardError(409, '在办申请未确认或已变化，请刷新列表后重新核对。');
+            }
+            $stamp = self::stamp();
+            if ($active) {
+                $appId = (int) $active['id'];
+                $note = '超级管理员删除学生账号时确认关闭未完成的申请。';
+                $this->resolveReschedule($appId, 'cancelled', $note, $stamp);
+                $this->updateApplication($appId, $stamp, ['status' => 'closed']);
+                $this->recordEvent($appId, $adminId, 'account_deleted', 'closed', '账号删除，申请已关闭', $note, $stamp);
+                $this->audit($adminId, '关闭申请', $active['number']);
+            }
+            $this->execute('DELETE FROM sessions WHERE user_id=?', [$id]);
+            $this->execute('DELETE FROM password_resets WHERE student_id=?', [$id]);
+            // Retain the FK identity, not login credentials. Preserve staff usernames for historical audit attribution.
+            $retired = $student ? 'deleted-' . $id : $username;
+            $this->execute("UPDATE users SET deleted_at=?, username=?, name='已删除账号', college='', class_name='',
+                phone='', password_salt=?, password_hash=? WHERE id=?", [$stamp, $retired, random_bytes(16), random_bytes(32), $id], [2,3]);
+            $this->audit($adminId, '删除账号', ($student ? '学生' : '审核管理员') . " #$id");
+        });
+    }
+
+    private function lockActiveUser(int $id, string $role): void
+    {
+        if (!$this->one('SELECT id FROM users WHERE id=? AND role=? AND deleted_at IS NULL LOCK IN SHARE MODE', [$id, $role])) {
+            throw new CardError(401, '账号已失效，请重新登录。');
+        }
+    }
+
+
     private function lockStudentAccount(string $number): ?array
     {
         // Match pre-existing mixed-case student numbers just as the login form does.
-        $row = $this->one("SELECT id FROM users WHERE role='student' AND LOWER(username)=?", [$number]);
+        $row = $this->one("SELECT id FROM users WHERE role='student' AND deleted_at IS NULL AND LOWER(username)=?", [$number]);
         return $row ? $this->one("SELECT id, name, class_name FROM users
-            WHERE id=? AND role='student' AND LOWER(username)=? FOR UPDATE", [$row['id'], $number]) : null;
+            WHERE id=? AND role='student' AND deleted_at IS NULL AND LOWER(username)=? FOR UPDATE", [$row['id'], $number]) : null;
     }
 
     public function issueCode(int $adminId, string $number, string $name, string $class, string $password): array
@@ -302,6 +442,7 @@ final class CardDb
         return $this->transaction(true, function () use ($adminId, $number, $name, $class, $password): array {
             $this->one('SELECT id FROM users WHERE id = ? FOR UPDATE', [$adminId]);
             $this->confirmAdminPassword($adminId, $password);
+            $this->protectSharedAccount($number);
             $user = $this->lockStudentAccount($number);
             if (!$user || $user['name'] !== $name || $user['class_name'] !== $class) {
                 throw new CardError(400, '学生资料不匹配，请核对注册时的学号、姓名和班级。');
@@ -327,6 +468,7 @@ final class CardDb
 
     public function resetStudentPassword(string $number, string $code, string $password): void
     {
+        $this->protectSharedAccount($number);
         $this->transaction(true, function () use ($number, $code, $password): void {
             $user = $this->lockStudentAccount($number);
             $reset = $this->one('SELECT code_hash, expires_at FROM password_resets WHERE student_id=? FOR UPDATE',
@@ -341,10 +483,11 @@ final class CardDb
     public function changePassword(int $id, string $current, string $password): void
     {
         $this->transaction(true, function () use ($id, $current, $password): void {
-            $row = $this->one('SELECT role, password_salt, password_hash FROM users WHERE id=? FOR UPDATE', [$id]);
+            $row = $this->one('SELECT role, username, password_salt, password_hash FROM users WHERE id=? AND deleted_at IS NULL FOR UPDATE', [$id]);
             if (!$row || !hash_equals($row['password_hash'], self::passwordHash($current, $row['password_salt']))) {
                 throw new CardError(403, '当前密码不正确。');
             }
+            $this->protectSharedAccount($row['username']);
             if ($current === $password) {
                 throw new CardError(400, '新密码不能与当前密码相同。');
             }
@@ -669,19 +812,75 @@ final class CardDb
         });
     }
 
-    public function registerStudent(string $studentNo, string $name, string $className, string $password): void
+    private function checkRoster(string $number, string $name, string $class): void
     {
-        $this->transaction(true, function () use ($studentNo, $name, $className, $password): void {
-            $enabled = $this->rosterState('LOCK IN SHARE MODE')['enabled'];
-            $error = $enabled ? '暂时无法注册。请核对学号、姓名和班级，已注册请直接登录，仍有问题请联系学校。'
-                : '该联院学号已注册，请直接登录。';
-            if ($enabled) {
-                $keys = self::rosterKeys($this->secret('roster_secret'), $studentNo, $name, $className);
-                if (!$this->one('SELECT 1 FROM student_roster WHERE staged = 0 AND student_key = ? AND profile_key = ?',
-                    $keys, [0, 1])) {
-                    throw new CardError(409, $error);
-                }
+        if ($this->rosterState('LOCK IN SHARE MODE')['enabled']) {
+            $keys = self::rosterKeys($this->secret('roster_secret'), $number, $name, $class);
+            if (!$this->one('SELECT 1 FROM student_roster WHERE staged = 0 AND student_key = ? AND profile_key = ?',
+                $keys, [0, 1])) {
+                throw new CardError(409, '资料与学籍名单不符，请联系学校核对。');
             }
+        }
+    }
+
+    // The same number has one active code. Neither the code nor the profile is stored in clear text.
+    private function registrationKeys(string $number, string $name, string $class, string $code): array
+    {
+        $secret = $this->secret('registration_secret');
+        return [hash_hmac('sha256', $number, $secret, true),
+            hash_hmac('sha256', "$number\0$name\0$class\0$code", $secret, true)];
+    }
+
+    public function issueRegistrationCode(int $adminId, string $number, string $name, string $class, string $password): array
+    {
+        return $this->transaction(true, function () use ($adminId, $number, $name, $class, $password): array {
+            $this->one('SELECT id FROM users WHERE id=? FOR UPDATE', [$adminId]);
+            $this->confirmAdminPassword($adminId, $password);
+            $this->checkRoster($number, $name, $class);
+            $code = strtoupper(bin2hex(random_bytes(8)));
+            [$key, $digest] = $this->registrationKeys($number, $name, $class, $code);
+            $expires = time() + 86400;
+            $this->execute('DELETE FROM registration_codes WHERE expires_at <= ? LIMIT 100', [time()]);
+            $this->execute('INSERT INTO registration_codes (student_key, code_hash, expires_at) VALUES (?,?,?)
+                ON DUPLICATE KEY UPDATE code_hash=?, expires_at=?', [$key, $digest, $expires, $digest, $expires], [0,1,3]);
+            // Check after locking the ticket so concurrent registration cannot leave a fresh unused code.
+            if ($this->one('SELECT id FROM users WHERE LOWER(username)=?', [$number])) {
+                throw new CardError(409, '该学号已注册。忘记密码请使用学生密码重置。');
+            }
+            $this->audit($adminId, '签发注册码', '学生资料 #' . substr(bin2hex($key), 0, 12));
+            return ['code' => $code, 'expires_at' => date('Y-m-d H:i', $expires)];
+        });
+    }
+
+    public function registerStudent(string $studentNo, string $name, string $className, string $password, string $code = ''): void
+    {
+        $this->transaction(true, function () use ($studentNo, $name, $className, $password, $code): void {
+            $error = '该联院学号已注册，请直接登录。';
+            $demo = $this->initialMode() === 'demo';
+            if ($demo && $studentNo === 'demoowner') {
+                throw new CardError(400, '请使用其他演示学号。');
+            }
+            // A demo number is reserved once the presenter has issued its code.
+            if ($demo && $code === '') {
+                [$key] = $this->registrationKeys($studentNo, $name, $className, '');
+                if ($this->one('SELECT 1 FROM registration_codes WHERE student_key=? AND expires_at>? FOR UPDATE',
+                    [$key, time()], [0])) {
+                    throw new CardError(400, '该演示学号已签发注册码，请输入注册码或换一个虚构学号。');
+                }
+            } else {
+                if (!preg_match('/\A[A-F0-9]{16}\z/D', $code)) {
+                    throw new CardError(400, '请向学校管理员领取并输入 16 位一次性注册码。');
+                }
+                [$key, $digest] = $this->registrationKeys($studentNo, $name, $className, $code);
+                $ticket = $this->one('SELECT code_hash, expires_at FROM registration_codes WHERE student_key=? FOR UPDATE',
+                    [$key], [0]);
+                if (!$ticket || $ticket['expires_at'] <= time() || !hash_equals($ticket['code_hash'], $digest)) {
+                    throw new CardError(400, '注册码已失效或与学生资料不符，请核对后重试。');
+                }
+                // A failed roster check or account insert rolls back consumption of this code.
+                $this->execute('DELETE FROM registration_codes WHERE student_key=?', [$key], [0]);
+            }
+            $this->checkRoster($studentNo, $name, $className);
             if ($this->one('SELECT id FROM users WHERE LOWER(username) = ?', [$studentNo])) {
                 throw new CardError(409, $error);
             }
@@ -708,6 +907,7 @@ final class CardDb
     {
         $guest = 'guest-' . substr(hash('sha256', $code), 0, 56);
         return $this->transaction(true, function () use ($student, $guest): array {
+            $this->lockActiveUser((int) $student['id'], 'student');
             // The original submit event keeps the guest owner available after a successful claim.
             $app = $this->one("SELECT a.id, a.student_id, a.student_no, u.id AS guest_id
                 FROM users u JOIN application_events e ON e.actor_id = u.id AND e.kind = 'submit'
@@ -729,7 +929,13 @@ final class CardDb
 
     public function submit(array $user, string $reason, string $phone, string $description): array
     {
+        // Shared by current and legacy application routes. Ignore separators when detecting repeated text.
+        $plain = preg_replace('/[^\p{L}\p{N}]/u', '', mb_strtolower($description, 'UTF-8'));
+        if ($description !== '' && (!$plain || preg_match('/(.)\1{7,}|(.{2,64})\2{4,}/u', $plain) !== 0)) {
+            throw new CardError(400, '请用文字说明补办原因，避免重复刷屏。');
+        }
         return $this->submitTransaction($user['username'], function () use ($user, $reason, $phone, $description): array {
+            $this->lockActiveUser((int) $user['id'], 'student');
             $id = $this->insertApplication($user, $reason, $phone, $description, self::stamp());
             return $this->loadApplication($id, $user['id']);
         });
@@ -759,7 +965,7 @@ final class CardDb
         [
             '怎么补办饭卡',
             '/\A(?:(?:饭卡|校园卡)(?:丢了|坏了)(?:怎么办|怎么补办)|(?:怎么|怎样|如何|哪里|在哪儿?)?(?:补办|办理补办|申请补办)(?:饭卡|校园卡)?(?:怎么申请|怎么补办|流程)?|补办(?:饭卡|校园卡)?需要填什么)\z/u',
-            '先用联院学号注册并登录。进入「提交申请」，核对账号资料，填写补办理由即可。提交后在「我的申请」查看结果。',
+            '正式站请先向学校管理员领取一次性注册码，演示站可直接注册。用联院学号登录后，进入「提交申请」，核对账号资料，填写补办理由即可。提交后在「我的申请」查看结果。',
         ],
         [
             '怎么查进度',
@@ -800,7 +1006,7 @@ final class CardDb
 
     public function modelStatus(): array
     {
-        $ready = DeepSeek::ready() && $this->initialMode() === 'production';
+        $ready = DeepSeek::ready();
         $configured = $this->one("SELECT 1 FROM settings WHERE `key`='deepseek_token'") !== null;
         return ['ready' => $ready, 'enabled' => $ready && $configured, 'configured' => $configured];
     }
@@ -823,7 +1029,7 @@ final class CardDb
     // Run inference before acquiring any database locks. Recheck human hand-off inside the transaction.
     private function modelAnswer(string $visitorHash, string $source, string $body): ?string
     {
-        if (!DeepSeek::eligible($body) || !DeepSeek::ready() || $this->initialMode() !== 'production') {
+        if (!DeepSeek::eligible($body) || !DeepSeek::ready()) {
             return null;
         }
         $token = $this->one("SELECT value FROM settings WHERE `key`='deepseek_token'")['value'] ?? null;
@@ -933,6 +1139,7 @@ final class CardDb
     public function replyToSupport(int $id, int $adminId, string $body): void
     {
         $this->transaction(true, function () use ($id, $adminId, $body): void {
+            $this->lockActiveUser($adminId, 'admin');
             if (!$this->one('SELECT id FROM support_conversations WHERE id = ? AND human_requested = 1 FOR UPDATE', [$id])) {
                 throw new CardError(404, '该人工会话不存在。');
             }
@@ -983,9 +1190,7 @@ final class CardDb
     public function change(int $appId, int $actorId, string $operation, array $details): array
     {
         return $this->transaction(true, function () use ($appId, $actorId, $operation, $details): array {
-            if ($this->execute("SELECT 1 FROM users WHERE id = ? AND role = 'admin'", [$actorId])->fetchColumn() === false) {
-                throw new CardError(403, '当前账号没有管理权限。');
-            }
+            $this->lockActiveUser($actorId, 'admin');
             $now = self::chinaNow();
             $this->applyChange($appId, $actorId, $operation, self::stamp($now), $details, true, self::overdueCutoff($now));
             $action = match ($operation) {
@@ -1002,6 +1207,7 @@ final class CardDb
     public function studentChange(int $appId, int $studentId, string $op, array $details): array
     {
         return $this->transaction(true, function () use ($appId, $studentId, $op, $details): array {
+            $this->lockActiveUser($studentId, 'student');
             $app = $this->applicationForChange($appId, $studentId);
             $now = self::chinaNow();
             $stamp = max(self::stamp($now), $app['updated_at']);
@@ -1070,7 +1276,7 @@ final class CardDb
 
     private function hasAdmin(): bool
     {
-        return $this->execute("SELECT 1 FROM users WHERE role = 'admin' LIMIT 1")->fetchColumn() !== false;
+        return $this->execute("SELECT 1 FROM users WHERE role = 'admin' AND deleted_at IS NULL LIMIT 1")->fetchColumn() !== false;
     }
 
     private function transaction(bool $write, callable $action): mixed

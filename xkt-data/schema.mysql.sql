@@ -12,7 +12,8 @@ CREATE TABLE IF NOT EXISTS users (
     class_name VARCHAR(255) NOT NULL DEFAULT '',
     phone VARCHAR(32) NOT NULL DEFAULT '',
     password_salt BINARY(16) NOT NULL,
-    password_hash BINARY(32) NOT NULL
+    password_hash BINARY(32) NOT NULL,
+    deleted_at CHAR(19) CHARACTER SET ascii DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -172,3 +173,10 @@ CREATE TABLE IF NOT EXISTS announcements (
     INDEX public_order (status, pinned, published_at, id),
     FOREIGN KEY (updated_by) REFERENCES users(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE IF NOT EXISTS registration_codes (
+    student_key BINARY(32) PRIMARY KEY,
+    code_hash BINARY(32) NOT NULL,
+    expires_at BIGINT NOT NULL,
+    INDEX registration_expiry (expires_at)
+) ENGINE=InnoDB;
